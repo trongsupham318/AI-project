@@ -62,8 +62,8 @@ let lastDetection = null;    // kết quả nhận diện của khung hình mớ
 const CANVAS_W = 640;            // độ phân giải xử lý mong muốn
 const CANVAS_H = 480;
 const STABLE_FRAMES = 2;         // số khung hình liên tiếp để xác nhận 1 cử chỉ
-const HOLD_MS = 650;             // giữ ngón út bao lâu thì kích hoạt "clear"
-const DOUBLE_TAP_MS = 460;       // khoảng cách tối đa giữa 2 lần chạm (dấu cách)
+const HOLD_RING_MS = 450;        // giữ ngón áp út bao lâu thì thành "dấu cách"
+const HOLD_PINKY_MS = 650;       // giữ ngón út bao lâu thì kích hoạt "clear"
 const SIGNAL_GAP_MS = 90;        // chống dội tín hiệu trong cùng một khung hình
 
 /* ============================================================================
@@ -464,9 +464,14 @@ function aStarMorseSearch(code, limit = 3) {
    PHẦN 3 · MÁY TRẠNG THÁI CHẠM & BỘ ĐỆM MORSE
    ----------------------------------------------------------------------------
    Mỗi ngón là một "nút bấm" vật lý. Ta cần phân biệt 3 loại thao tác:
-     • TAP          — chạm rồi nhả ngay (áp út → chốt từ, út → xoá)
-     • DOUBLE TAP   — 2 lần TAP liên tiếp trong DOUBLE_TAP_MS (áp út → dấu cách)
-     • HOLD         — giữ ≥ HOLD_MS (chỉ ngón út → clear)
+     • TAP  (chạm)  — chạm rồi nhả trong thời gian giữ cho phép
+                        • áp út → chốt từ
+                        • út    → xoá lùi 1 bước
+     • HOLD (giữ)   — chạm và giữ vượt ngưỡng thời gian
+                        • áp út giữ ≥ HOLD_RING_MS  → dấu cách (chốt từ + space)
+                        • út    giữ ≥ HOLD_PINKY_MS → clear toàn bộ
+   Nhờ vậy "chạm" và "giữ" dùng CÙNG một ngón, chỉ khác độ dài thao tác — không
+   cần gõ hai lần liên tiếp như cơ chế double-tap cũ (khó canh thời gian).
    Chống nhiễu bằng cách chỉ xác nhận trạng thái khi nó ổn định STABLE_FRAMES
    khung hình liên tiếp; muốn có lệnh mới thì phải NHẢ ngón (về neutral) trước.
    ========================================================================== */
@@ -479,8 +484,7 @@ const touch = {
   candidate: 'neutral',// trạng thái thô của khung hình này
   frames: 0,           // số khung hình liên tiếp giữ trạng thái candidate
   startedAt: 0,        // thời điểm bắt đầu chạm
-  holdFired: false,    // ngón út đã kích hoạt clear chưa
-  ringLastTapAt: 0,    // thời điểm chạm áp út gần nhất (để bắt double-tap)
+  holdFired: false,    // ngón đang chạm đã kích hoạt lệnh "giữ" chưa
   lastSignalAt: -Infinity  // thời điểm thêm tín hiệu gần nhất (âm vô cực = chưa có)
 };
 
@@ -592,6 +596,16 @@ function flashAction(msg, kind) {
   }, 900);
 }
 
+/**
+ * Ngưỡng "giữ" (ms) của từng ngón; 0 = ngón kích hoạt ngay khi chạm.
+ * Áp út / út được phân biệt chạm-vs-giữ theo chính ngưỡng này.
+ */
+function holdThreshold(finger) {
+  if (finger === 'ring') return HOLD_RING_MS;
+  if (finger === 'pinky') return HOLD_PINKY_MS;
+  return 0;
+}
+
 /** Cập nhật bảng lệnh 4 ngón theo trạng thái chạm hiện tại. */
 function updateHud() {
   for (const item of fingerItems) {
@@ -599,12 +613,15 @@ function updateHud() {
     if (item.classList.contains('is-active') !== on) item.classList.toggle('is-active', on);
   }
 
-  const holding = touch.active === 'pinky' && !touch.holdFired;
-  const pinkyItem = fingerItems.find((i) => i.dataset.finger === 'pinky');
-  if (pinkyItem) pinkyItem.classList.toggle('is-holding', holding);
+  const holdMs = holdThreshold(touch.active);
+  const holding = holdMs > 0 && !touch.holdFired;
+  for (const item of fingerItems) {
+    const on = holding && item.dataset.finger === touch.active;
+    if (item.classList.contains('is-holding') !== on) item.classList.toggle('is-holding', on);
+  }
 
   if (holding) {
-    const p = Math.min(1, (performance.now() - touch.startedAt) / HOLD_MS);
+    const p = Math.min(1, (performance.now() - touch.startedAt) / holdMs);
     holdFill.style.width = `${(p * 100).toFixed(1)}%`;
     holdFill.parentElement.classList.add('is-visible');
   } else {
@@ -686,7 +703,7 @@ function deleteLast() {
   render();
 }
 
-/** Xoá tất cả (ngón út chạm giữ). */
+/** Xoá tất cả (ngón út giữ đủ lâu, hoặc nút "Xóa tất cả"). */
 function clearAll() {
   code = '';
   text = '';
@@ -710,27 +727,19 @@ function beginTouch(finger, now) {
     return;
   }
 
-  if (finger === 'ring') {
-    // Chạm 2 lần trong cửa sổ DOUBLE_TAP_MS → dấu cách
-    const isDouble = now - touch.ringLastTapAt < DOUBLE_TAP_MS;
-    touch.ringLastTapAt = isDouble ? 0 : now;
-    if (isDouble) addSpace();
-    else commitLetter();
-    beep(760, 0.05, 0.08);
-    return;
-  }
-
-  // pinky: chờ nhả (tap → xoá) hoặc giữ đủ lâu (hold → clear)
-  flashAction('⌫ giữ để clear…', 'pinky');
+  // ring / pinky: chờ nhả (tap) hoặc giữ đủ lâu (hold) mới biết là lệnh nào
+  if (finger === 'ring') flashAction('↵ giữ để thêm dấu cách…', 'ring');
+  else flashAction('⌫ giữ để clear…', 'pinky');
 }
 
 function endTouch(now) {
   const finger = touch.active;
   if (!finger) return;
 
-  if (finger === 'pinky' && !touch.holdFired) {
-    // Nhả trước khi đủ HOLD_MS ⇒ một lần chạm ⇒ xoá
-    if (now - touch.startedAt < HOLD_MS) deleteLast();
+  // Nhả trước khi đủ ngưỡng giữ ⇒ đây là một lần CHẠM
+  if ((finger === 'ring' || finger === 'pinky') && !touch.holdFired) {
+    if (finger === 'ring') commitLetter();
+    else deleteLast();
   }
 
   touch.active = null;
@@ -769,18 +778,19 @@ function updateTouch(landmarks, now) {
     if (stable !== 'neutral') beginTouch(stable, now);
   }
 
-  // --- Giữ ngón út đủ lâu → clear ----------------------------------------
-  if (touch.active === 'pinky' && !touch.holdFired &&
-      now - touch.startedAt >= HOLD_MS) {
+  // --- Giữ đủ lâu → lệnh "giữ" (áp út: dấu cách, út: clear) ---------------
+  const holdMs = holdThreshold(touch.active);
+  if (holdMs > 0 && !touch.holdFired && now - touch.startedAt >= holdMs) {
     touch.holdFired = true;
-    clearAll();
+    if (touch.active === 'ring') addSpace();
+    else clearAll();
   }
 
   // --- Nhãn trạng thái trên camera ---------------------------------------
   const names = {
     index: 'Trỏ chạm cái · dấu chấm',
     middle: 'Giữa chạm cái · dấu gạch',
-    ring: 'Áp út chạm cái · chốt từ',
+    ring: touch.holdFired ? 'Áp út giữ · dấu cách' : 'Áp út chạm cái · chốt từ',
     pinky: touch.holdFired ? 'Út giữ · đã clear' : 'Út chạm cái · xoá',
     neutral: 'Sẵn sàng · chạm ngón cái'
   };
