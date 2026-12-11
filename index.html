@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Morse Hand · k-NN + A*</title>
+    <title>Morse Hand · 4 ngón chạm ngón cái</title>
     <link rel="stylesheet" href="style.css" />
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
@@ -14,7 +14,7 @@
       <section class="hero">
         <p class="eyebrow">WEBCAM · HAND TRACKING · k-NN · A*</p>
         <h1>Chạm tay, viết <em>Morse.</em></h1>
-        <p class="intro">Nắm tay cho dấu chấm, mở bàn tay cho dấu gạch. Cử chỉ được phân loại bằng <em>k-NN</em> (42 chiều, k = 5), chuỗi tín hiệu được gợi ý &amp; tự sửa lỗi bằng <em>A*</em> trên cây nhị phân Morse.</p>
+        <p class="intro">Chỉ cần <em>chạm ngón cái</em> vào từng ngón tay: trỏ là dấu chấm, giữa là dấu gạch, áp út chốt từ / dấu cách, út để xoá. Cử chỉ được phân loại bằng <em>k-NN</em> (42 chiều, k = 5) có kiểm tra hình học, chuỗi tín hiệu được gợi ý &amp; tự sửa lỗi bằng <em>A*</em> trên cây nhị phân Morse.</p>
       </section>
 
       <section class="workspace">
@@ -28,7 +28,34 @@
             <video id="inputVideo" playsinline></video>
             <canvas id="outputCanvas"></canvas>
             <div id="gestureBadge" class="gesture-badge">Đang chờ tay</div>
+            <div id="actionFlash" class="action-flash" aria-live="polite"></div>
           </div>
+
+          <!-- Bảng 4 lệnh: ngón nào đang chạm ngón cái sẽ sáng lên -->
+          <div class="finger-hud" role="list" aria-label="Bảng lệnh 4 ngón">
+            <div class="finger-item" data-finger="index" role="listitem">
+              <span class="finger-glyph">●</span>
+              <span class="finger-name">Trỏ</span>
+              <span class="finger-action">dấu chấm</span>
+            </div>
+            <div class="finger-item" data-finger="middle" role="listitem">
+              <span class="finger-glyph">━</span>
+              <span class="finger-name">Giữa</span>
+              <span class="finger-action">dấu gạch</span>
+            </div>
+            <div class="finger-item" data-finger="ring" role="listitem">
+              <span class="finger-glyph">↵</span>
+              <span class="finger-name">Áp út</span>
+              <span class="finger-action">1× chốt từ · 2× dấu cách</span>
+            </div>
+            <div class="finger-item" data-finger="pinky" role="listitem">
+              <span class="finger-glyph">⌫</span>
+              <span class="finger-name">Út</span>
+              <span class="finger-action">1× xoá · giữ clear</span>
+            </div>
+          </div>
+          <div class="hold-track"><span id="holdFill" class="hold-fill"></span></div>
+
           <button id="startButton" class="primary-button">Bật camera</button>
         </div>
 
@@ -45,37 +72,46 @@
             </div>
           </div>
 
+          <!-- Nút dự phòng khi không dùng được camera -->
           <div class="actions">
-            <button id="letterButton">Thêm chữ</button>
+            <button id="letterButton">Chốt từ</button>
             <button id="spaceButton">Dấu cách</button>
-            <button id="backspaceButton">Xóa tín hiệu</button>
+            <button id="backspaceButton">Xóa / lùi</button>
           </div>
 
           <!-- Bộ huấn luyện k-NN trực tiếp -->
           <div class="trainer">
             <div class="trainer-head"><span>TRAINER k-NN</span><span id="trainerMode" class="mode-pill">Heuristic</span></div>
             <div class="trainer-actions">
-              <button class="sample-button" data-label="dot" type="button">+ Mẫu Chấm</button>
-              <button class="sample-button" data-label="dash" type="button">+ Mẫu Gạch</button>
-              <button class="sample-button" data-label="neutral" type="button">+ Mẫu Chờ</button>
+              <button class="sample-button" data-label="index" type="button">+ Trỏ <b>0</b></button>
+              <button class="sample-button" data-label="middle" type="button">+ Giữa <b>0</b></button>
+              <button class="sample-button" data-label="ring" type="button">+ Áp út <b>0</b></button>
+              <button class="sample-button" data-label="pinky" type="button">+ Út <b>0</b></button>
+              <button class="sample-button" data-label="neutral" type="button">+ Chờ <b>0</b></button>
             </div>
             <div class="trainer-counts">
-              <span>Chấm <b id="countDot">0</b></span>
-              <span>Gạch <b id="countDash">0</b></span>
-              <span>Chờ <b id="countNeutral">0</b></span>
               <button id="clearSamples" class="text-button" type="button">Xóa mẫu</button>
             </div>
-            <p id="trainerStatus" class="trainer-status">Giữ cử chỉ trong khung hình rồi bấm nút để lưu mẫu. Cần ≥ 5 mẫu để bật k-NN.</p>
+            <p id="trainerStatus" class="trainer-status">Giữ tư thế chạm ngón cái trong khung hình rồi bấm nút để lưu mẫu. Cần ≥ 5 mẫu để bật k-NN.</p>
           </div>
 
-          <p class="tip">Mẹo: Sau khi ra dấu chấm/gạch, đưa tay về trạng thái khác hoặc chờ khoảng 0,8 giây trước khi ra tín hiệu tiếp theo.</p>
+          <div class="settings">
+            <label class="setting" for="pinchGate">
+              <span>Độ nhạy chạm <b id="pinchGateValue">0.34</b></span>
+              <input id="pinchGate" type="range" min="0.16" max="0.60" step="0.01" value="0.34" />
+            </label>
+            <button id="soundToggle" class="chip-button" type="button" aria-pressed="true">🔊 Âm thanh</button>
+          </div>
+
+          <p class="tip">Mẹo: ngón trỏ và ngón giữa kích hoạt ngay khi chạm, nên hãy nhấc ngón ra khỏi ngón cái giữa hai tín hiệu. Áp út chạm nhanh 2 lần để thêm dấu cách; giữ ngón út khoảng 0,65 giây để xoá toàn bộ.</p>
         </aside>
       </section>
 
       <section class="guide">
-        <div><strong>●</strong><span>Nắm tay</span><b>Dấu chấm</b></div>
-        <div><strong>━</strong><span>Mở đủ 5 ngón</span><b>Dấu gạch</b></div>
-        <div><strong>↵</strong><span>Nút “Thêm chữ”</span><b>A* tự sửa mã sai</b></div>
+        <div><strong>●</strong><span>Trỏ chạm ngón cái</span><b>Dấu chấm</b></div>
+        <div><strong>━</strong><span>Giữa chạm ngón cái</span><b>Dấu gạch</b></div>
+        <div><strong>↵</strong><span>Áp út 1× / 2×</span><b>Chốt từ / Dấu cách</b></div>
+        <div><strong>⌫</strong><span>Út chạm / giữ</span><b>Xoá / Clear</b></div>
       </section>
     </main>
     <script src="app.js"></script>

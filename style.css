@@ -23,7 +23,7 @@ button { cursor:pointer; border:0; font:600 13px Manrope, sans-serif; }.primary-
 .decoder-card { padding:23px; display:flex; min-height:350px; flex-direction:column; }.decoder-head { display:flex; justify-content:space-between; align-items:center; }.text-button { color:var(--muted); background:transparent; text-decoration:underline; font-size:12px; }
 .decoded-text { min-height:78px; padding:24px 0 18px; font-size:38px; font-weight:800; letter-spacing:-.045em; word-break:break-word; }.morse-row { padding:13px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; gap:8px; }.morse-input { font:20px "DM Mono",monospace; letter-spacing:.13em; }.signal-hint { color:var(--muted); font-size:11px; text-align:right; }
 .actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:14px; }.actions button { padding:11px 8px; border-radius:8px; background:#e9e7df; }.actions button:first-child { background:var(--ink); color:#fff; }.actions button:last-child { grid-column:span 2; }
-.tip { margin:0; padding-top:18px; color:var(--muted); font-size:12px; line-height:1.55; }.guide { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:18px; }.guide div { padding:16px; border:1px solid var(--line); border-radius:13px; background:#eeeae0; }.guide strong { display:block; color:var(--orange); font-size:22px; }.guide span,.guide b { display:block; }.guide span { margin-top:8px; font-size:12px; }.guide b { margin-top:3px; font-size:12px; color:var(--muted); font-weight:500; }
+.tip { margin:0; padding-top:18px; color:var(--muted); font-size:12px; line-height:1.55; }.guide { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-top:18px; }.guide div { padding:16px; border:1px solid var(--line); border-radius:13px; background:#eeeae0; }.guide strong { display:block; color:var(--orange); font-size:22px; }.guide span,.guide b { display:block; }.guide span { margin-top:8px; font-size:12px; }.guide b { margin-top:3px; font-size:12px; color:var(--muted); font-weight:500; }
 
 /* --- Nhãn chế độ phân loại (k-NN / Heuristic) trên thanh tiêu đề camera --- */
 .camera-head { position:relative; }
@@ -57,3 +57,38 @@ button { cursor:pointer; border:0; font:600 13px Manrope, sans-serif; }.primary-
 
 @media (max-width:720px) { .app-shell{padding:42px 16px 30px}.workspace{grid-template-columns:1fr}.decoder-card{min-height:300px}.guide{grid-template-columns:1fr}.hero{margin-bottom:28px}.suggest-row{flex-wrap:wrap;gap:8px}.sample-button{padding:8px 2px;font-size:10px}.decoded-text{font-size:32px} }
 
+
+/* --- Bảng lệnh 4 ngón (finger HUD) ---------------------------------------- */
+.finger-hud { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; padding:10px 14px 0; }
+.finger-item { display:flex; flex-direction:column; gap:1px; padding:8px 9px; border:1px solid var(--line); border-radius:10px; background:#f4f1e9; transition:background .12s, border-color .12s, transform .12s; }
+.finger-item.is-active { border-color:transparent; background:var(--lime); transform:translateY(-2px); }
+.finger-item.is-holding { border-color:var(--orange); background:#ff74461a; }
+.finger-glyph { color:var(--orange); font-size:15px; line-height:1; }
+.finger-item.is-active .finger-glyph { color:var(--ink); }
+.finger-name { font-size:11px; font-weight:700; }
+.finger-action { color:var(--muted); font-size:9.5px; line-height:1.35; }
+.finger-item.is-active .finger-action { color:#33402f; }
+.hold-track { height:3px; margin:7px 14px 0; border-radius:999px; background:#eeeae0; overflow:hidden; opacity:0; transition:opacity .15s; }
+.hold-track.is-visible { opacity:1; }
+.hold-fill { display:block; width:0; height:100%; border-radius:999px; background:var(--orange); transition:width .08s linear; }
+
+/* --- Thông báo hành động trên khung hình --------------------------------- */
+.action-flash { position:absolute; top:14px; left:50%; padding:8px 14px; border-radius:999px; color:#fff; background:#17201ccc; font:500 12px "DM Mono",monospace; letter-spacing:.04em; opacity:0; transform:translate(-50%,-6px) scale(.96); transition:opacity .16s, transform .16s; pointer-events:none; }
+.action-flash.show { opacity:1; transform:translate(-50%,0) scale(1); }
+.action-flash.is-dot { background:#c9f26b; color:var(--ink); }
+.action-flash.is-dash { background:#ff7446; color:#fff; }
+.action-flash.is-ring { background:#17201c; }
+.action-flash.is-clear { background:#e0322b; }
+
+/* --- Cài đặt: độ nhạy chạm + âm thanh ----------------------------------- */
+.settings { display:flex; align-items:center; gap:10px; margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
+.setting { flex:1; display:flex; flex-direction:column; gap:5px; color:var(--muted); font-size:10px; }
+.setting b { color:var(--ink); font:600 10px "DM Mono",monospace; }
+.setting input[type=range] { width:100%; accent-color:var(--orange); }
+.chip-button { flex:none; padding:7px 11px; border:1px solid var(--line); border-radius:999px; background:#eeeae0; color:var(--ink); font-size:11px; }
+.chip-button[aria-pressed="false"] { color:var(--muted); }
+
+@media (max-width:720px) {
+  .finger-hud { grid-template-columns:repeat(2,1fr); }
+  .finger-action { font-size:9px; }
+}

@@ -1,11 +1,20 @@
 /* ============================================================================
    MORSE HAND · Trí tuệ nhân tạo chạy hoàn toàn trong trình duyệt
    ----------------------------------------------------------------------------
-   PHẦN 0.  Bảng mã Morse & tham chiếu DOM
-   PHẦN 1.  k-NN (k-Nearest Neighbors) — phân loại cử chỉ tay 42 chiều
+   PHẦN 0.  Bảng mã Morse, tham chiếu DOM, hằng số & trạng thái
+   PHẦN 1.  Nhận diện "chạm ngón cái" — k-NN (5 nhãn) + hình học dự phòng
    PHẦN 2.  A* Search — gợi ý / tự sửa lỗi mã Morse trên cây nhị phân
-   PHẦN 3.  Bộ đệm Morse, giao diện, cooldown
+   PHẦN 3.  Máy trạng thái chạm (tap / double-tap / hold) & bộ đệm Morse
    PHẦN 4.  MediaPipe Hands + camera (tối ưu canvas & độ phân giải)
+   PHẦN 5.  Gắn sự kiện giao diện
+
+   MÔ HÌNH THAO TÁC (4 ngón chức năng chạm ngón cái):
+     • Ngón trỏ  chạm ngón cái  → dấu chấm  (.)
+     • Ngón giữa chạm ngón cái  → dấu gạch  (-)
+     • Ngón áp út chạm 1 lần    → chốt từ (dịch cụm tín hiệu hiện tại)
+                   chạm 2 lần   → dấu cách (chốt từ + thêm khoảng trắng)
+     • Ngón út   chạm 1 lần     → xoá (lùi 1 tín hiệu / 1 ký tự)
+                 chạm giữ      → xoá tất cả (clear)
    ========================================================================== */
 
 /* ============================================================================
@@ -37,41 +46,59 @@ const hint = document.querySelector('#lastSignal');
 const suggestionsEl = document.querySelector('#suggestions');
 const trainerModeEl = document.querySelector('#trainerMode');
 const trainerStatusEl = document.querySelector('#trainerStatus');
-const countEls = {
-  dot: document.querySelector('#countDot'),
-  dash: document.querySelector('#countDash'),
-  neutral: document.querySelector('#countNeutral')
-};
+const actionFlash = document.querySelector('#actionFlash');
+const fingerItems = [...document.querySelectorAll('.finger-item')];
+const holdFill = document.querySelector('#holdFill');
+const gateSlider = document.querySelector('#pinchGate');
+const gateValue = document.querySelector('#pinchGateValue');
+const soundToggle = document.querySelector('#soundToggle');
 
 /* --- Trạng thái toàn cục -------------------------------------------------- */
-let code = '';              // chuỗi Morse đang nhập dở (ví dụ ".-.")
-let text = '';              // văn bản đã dịch
-let lastGesture = '';       // cử chỉ của khung hình trước (chống lặp)
-let lastAccepted = 0;       // thời điểm chấp nhận tín hiệu gần nhất (ms)
+let code = '';               // chuỗi Morse đang nhập dở (ví dụ ".-.")
+let text = '';               // văn bản đã dịch
 let currentLandmarks = null; // 21 landmark của khung hình mới nhất
+let lastDetection = null;    // kết quả nhận diện của khung hình mới nhất
 
-const COOLDOWN_MS = 800;         // thời gian chờ tối thiểu giữa 2 tín hiệu
 const CANVAS_W = 640;            // độ phân giải xử lý mong muốn
 const CANVAS_H = 480;
+const STABLE_FRAMES = 2;         // số khung hình liên tiếp để xác nhận 1 cử chỉ
+const HOLD_MS = 650;             // giữ ngón út bao lâu thì kích hoạt "clear"
+const DOUBLE_TAP_MS = 460;       // khoảng cách tối đa giữa 2 lần chạm (dấu cách)
+const SIGNAL_GAP_MS = 90;        // chống dội tín hiệu trong cùng một khung hình
 
 /* ============================================================================
-   PHẦN 1 · k-NN — PHÂN LOẠI CỬ CHỈ BÀN TAY
+   PHẦN 1 · NHẬN DIỆN CHẠM NGÓN CÁI
    ----------------------------------------------------------------------------
-   Bài toán: cho 21 điểm mốc (x, y) của bàn tay do MediaPipe trả về, dự đoán
-   một trong 3 nhãn: 'dot' (nắm tay), 'dash' (mở 5 ngón), 'neutral' (chờ).
+   Mỗi khung hình, ta cần trả lời: "ngón chức năng nào đang chạm ngón cái?"
+   với 5 nhãn: 'index' | 'middle' | 'ring' | 'pinky' | 'neutral'.
 
-   k-NN không học tham số: nó "học" bằng cách ghi nhớ toàn bộ mẫu huấn luyện
-   (lazy learning). Khi có mẫu mới, ta tìm k mẫu gần nhất theo khoảng cách
-   Euclidean rồi bỏ phiếu. Muốn k-NN hoạt động tốt, dữ liệu phải được chuẩn
-   hoá để hai người ở hai khoảng cách camera khác nhau vẫn cho vector giống
-   nhau — đó là nhiệm vụ của extractFeatureVector().
+   Có 2 đường suy luận:
+     (A) k-NN trên vector đặc trưng 42 chiều — học trực tiếp từ mẫu người dùng
+         thu thập ở bảng TRAINER. Đây là đường chính khi có ≥ k mẫu.
+     (B) Hình học dự phòng — so tỷ lệ khoảng cách (đầu ngón cái ↔ đầu ngón i)
+         chia cho kích thước lòng bàn tay. Tỷ lệ nhỏ ⇒ hai đầu ngón đang chạm.
+
+   Cả hai đường đều bị "cổng hình học" (geometric gate) kiểm tra lại: k-NN chỉ
+   được tin khi ngón nó đoán thật sự ở gần ngón cái. Nhờ vậy k-NN không thể
+   kích hoạt lệnh khi bàn tay đang mở.
    ========================================================================== */
 
 const K_NEIGHBORS = 5;      // số láng giềng k
 const EPSILON = 1e-6;       // epsilon chống chia cho 0 trong trọng số 1/(d+ε)
-const LABELS = ['dot', 'dash', 'neutral'];
-const STORAGE_KEY = 'morseHand.knnSamples.v1';
+const LABELS = ['index', 'middle', 'ring', 'pinky', 'neutral'];
+const STORAGE_KEY = 'morseHand.knnSamples.v2';   // v2: nhãn theo ngón tay
+const GATE_KEY = 'morseHand.pinchGate.v1';
+const SOUND_KEY = 'morseHand.sound.v1';
 const MAX_PER_LABEL = 120;  // giới hạn mẫu mỗi nhãn để localStorage không phình
+
+/** 4 ngón chức năng + ngón cái (landmark 4) làm "nút bấm". */
+const FINGERS = [
+  { key: 'index',  tip: 8,  name: 'Trỏ',   glyph: '●', action: 'chấm',      mult: 1.00, freq: 880 },
+  { key: 'middle', tip: 12, name: 'Giữa',  glyph: '━', action: 'gạch',      mult: 1.05, freq: 640 },
+  { key: 'ring',   tip: 16, name: 'Áp út', glyph: '↵', action: 'chốt từ',   mult: 1.30, freq: 760 },
+  { key: 'pinky',  tip: 20, name: 'Út',    glyph: '⌫', action: 'xoá',       mult: 1.60, freq: 480 }
+];
+const FINGER_BY_KEY = Object.fromEntries(FINGERS.map((f) => [f.key, f]));
 
 /**
  * Trích xuất vector đặc trưng 42 chiều từ 21 landmark.
@@ -82,17 +109,12 @@ const MAX_PER_LABEL = 120;  // giới hạn mẫu mỗi nhãn để localStorage
  *                  v_i   = p_i' / d_max
  *   3) Ghép:       v = [x_0, y_0, x_1, y_1, ..., x_20, y_20]  ∈ R^42
  *
- * Nhờ bước 1 và 2, vector chỉ còn mã hoá *hình dạng* bàn tay: tay to/nhỏ,
- * gần/xa camera, lệch trái/phải khung hình đều cho cùng một vector.
- * Mỗi toạ độ nằm trong đoạn [-1, 1].
- *
  * @param {Array<{x:number,y:number}>} landmarks 21 điểm mốc MediaPipe
  * @returns {number[]|null} vector 42 chiều (null nếu dữ liệu không hợp lệ)
  */
 function extractFeatureVector(landmarks) {
   if (!landmarks || landmarks.length < 21) return null;
 
-  // --- Bước 1: tịnh tiến, lấy cổ tay làm gốc (0, 0) -----------------------
   const ox = landmarks[0].x;
   const oy = landmarks[0].y;
   const shifted = [];
@@ -100,15 +122,13 @@ function extractFeatureVector(landmarks) {
     shifted.push([landmarks[i].x - ox, landmarks[i].y - oy]);
   }
 
-  // --- Bước 2: tìm d_max = khoảng cách lớn nhất từ cổ tay tới các khớp -----
   let dMax = 0;
   for (const [x, y] of shifted) {
-    const d = Math.hypot(x, y);   // ||p_i'|| = sqrt(x² + y²)
+    const d = Math.hypot(x, y);
     if (d > dMax) dMax = d;
   }
-  if (dMax < 1e-6) return null;   // 21 điểm trùng nhau → không có hình dạng
+  if (dMax < 1e-6) return null;
 
-  // --- Bước 3: chia tỷ lệ để đưa mọi toạ độ về [-1, 1] ---------------------
   const vector = new Array(42);
   for (let i = 0; i < 21; i++) {
     vector[i * 2] = shifted[i][0] / dMax;
@@ -117,10 +137,7 @@ function extractFeatureVector(landmarks) {
   return vector;
 }
 
-/**
- * Khoảng cách Euclidean trong không gian R^42:
- *   d(a, b) = sqrt( Σ_{j=1}^{42} (a_j - b_j)² )
- */
+/** Khoảng cách Euclidean trong không gian R^42. */
 function euclideanDistance(a, b) {
   if (!a || !b || a.length !== b.length) return Infinity;
   let sum = 0;
@@ -133,24 +150,33 @@ function euclideanDistance(a, b) {
 
 /* --- Bộ dữ liệu mẫu (lưu bền trong localStorage) ------------------------- */
 
-/** Đọc bộ dữ liệu mẫu từ localStorage. */
+/**
+ * Bộ mẫu được cache trong bộ nhớ: detectTouchTarget() chạy ~30 lần/giây nên
+ * không thể JSON.parse localStorage mỗi khung hình. Cache bị xoá mỗi khi ghi.
+ */
+let sampleCache = null;
+
+/** Đọc bộ dữ liệu mẫu (đã cache) từ localStorage. */
 function loadSamples() {
+  if (sampleCache) return sampleCache;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(parsed)) return [];
-    // Lọc dữ liệu hỏng / phiên bản cũ
-    return parsed.filter(
-      (s) => s && LABELS.includes(s.label) && Array.isArray(s.v) && s.v.length === 42
-    );
+    sampleCache = Array.isArray(parsed)
+      ? parsed.filter(
+          (s) => s && LABELS.includes(s.label) && Array.isArray(s.v) && s.v.length === 42
+        )
+      : [];
   } catch (e) {
     console.warn('Không đọc được mẫu k-NN:', e);
-    return [];
+    sampleCache = [];
   }
+  return sampleCache;
 }
 
 /** Ghi bộ dữ liệu mẫu xuống localStorage. */
 function saveSamples(samples) {
+  sampleCache = samples;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(samples));
   } catch (e) {
@@ -160,7 +186,8 @@ function saveSamples(samples) {
 
 /** Đếm số mẫu theo từng nhãn. */
 function sampleCounts(samples) {
-  const counts = { dot: 0, dash: 0, neutral: 0 };
+  const counts = {};
+  for (const l of LABELS) counts[l] = 0;
   for (const s of samples) if (counts[s.label] !== undefined) counts[s.label]++;
   return counts;
 }
@@ -172,8 +199,7 @@ function currentMode(samples = loadSamples()) {
 
 /**
  * Thu thập 1 mẫu huấn luyện từ khung hình hiện tại.
- * Mẫu được lưu dạng { label, v: number[42] } (làm tròn 3 chữ số thập phân
- * để giảm dung lượng localStorage).
+ * Mẫu được lưu dạng { label, v: number[42] } (làm tròn 3 chữ số thập phân).
  */
 function addSample(label) {
   if (!currentLandmarks) {
@@ -202,97 +228,63 @@ function addSample(label) {
     : `Đã lưu mẫu "${label}". Tổng ${samples.length} mẫu → cần ≥ ${K_NEIGHBORS} mẫu để bật k-NN.`;
 }
 
+/* --- Hình học: khoảng cách "đầu ngón cái ↔ đầu ngón i" ------------------- */
+
 /**
- * Heuristic dự phòng (khi bộ mẫu chưa đủ k phần tử).
+ * Tỷ lệ chạm của 4 ngón so với kích thước lòng bàn tay:
  *
- * Với mỗi ngón (trỏ, giữa, áp út, út) ta so sánh khoảng cách từ cổ tay tới
- * ĐẦU NGÓN (tip) với khoảng cách từ cổ tay tới KHỚP GIỮA (PIP):
+ *     r_i = ‖tip_ngón_cái − tip_ngón_i‖ / ‖cổ tay − khớp gốc ngón giữa‖
  *
- *        ratio_i = d(cổ tay, tip_i) / d(cổ tay, pip_i)
- *
- * Ngón duỗi thẳng  → đầu ngón xa hơn khớp giữa  → ratio > 1
- * Ngón gập lại     → đầu ngón gần hơn khớp giữa  → ratio < 1
- *
- * Vì chỉ dùng *tỷ lệ khoảng cách* (đại lượng bất biến với phép quay và phép
- * co giãn), heuristic này không phụ thuộc góc nghiêng tay hay vị trí camera.
- *
- * @returns {{label:string, ratio:number}}
+ * Chia cho kích thước lòng bàn tay giúp đại lượng bất biến với khoảng cách
+ * camera. Hai đầu ngón chạm nhau cho r_i nhỏ (≈ 0.05–0.35); bàn tay mở cho
+ * r_i lớn (≥ 0.6). Toạ độ được nhân theo tỷ lệ khung hình để khoảng cách
+ * không bị méo bởi video 4:3.
  */
-function heuristicGesture(landmarks) {
-  if (!landmarks || landmarks.length < 21) return { label: 'neutral', ratio: 0 };
-
+function fingerRatios(landmarks) {
+  const aspect = (video.videoWidth || CANVAS_W) / (video.videoHeight || CANVAS_H);
+  const px = (p) => p.x * aspect;
   const wrist = landmarks[0];
-  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const mid = landmarks[9];
+  const palm = Math.hypot(px(mid) - px(wrist), mid.y - wrist.y) || EPSILON;
+  const thumb = landmarks[4];
 
-  // [tip, pip] cho ngón trỏ, giữa, áp út, út (bỏ ngón cái vì khó chuẩn hoá)
-  const fingers = [[8, 6], [12, 10], [16, 14], [20, 18]];
-  let extended = 0;
-  let ratioSum = 0;
-
-  for (const [tip, pip] of fingers) {
-    const dTip = dist(wrist, landmarks[tip]);
-    const dPip = dist(wrist, landmarks[pip]) || EPSILON;
-    const ratio = dTip / dPip;
-    ratioSum += ratio;
-    if (ratio > 1.15) extended++;   // ngón đang duỗi
+  const ratios = {};
+  for (const f of FINGERS) {
+    const tip = landmarks[f.tip];
+    ratios[f.key] = Math.hypot(px(tip) - px(thumb), tip.y - thumb.y) / palm;
   }
+  return ratios;
+}
 
-  const ratio = ratioSum / fingers.length;
-  if (extended >= 3) return { label: 'dash', ratio };    // ≥3 ngón duỗi → bàn tay mở
-  if (extended <= 1) return { label: 'dot', ratio };     // ≤1 ngón duỗi → nắm tay
-  return { label: 'neutral', ratio };                    // 2 ngón → trạng thái chờ
+/** Ngưỡng chạm (đã nhân hệ số "với tới" riêng cho từng ngón). */
+function gateFor(fingerKey) {
+  return pinchGate * FINGER_BY_KEY[fingerKey].mult;
 }
 
 /**
- * Phân loại cử chỉ bằng k-NN có trọng số nghĩa đảo khoảng cách.
+ * Phân loại cử chỉ bằng k-NN có trọng số nghịch đảo khoảng cách.
  *
- * Thuật toán:
- *   1. v = extractFeatureVector(landmarks)                    → v ∈ R^42
- *   2. Nếu |dataset| < k  → dùng heuristicGesture() dự phòng
- *   3. d_i = euclideanDistance(v, sample_i)  với mọi mẫu
- *   4. Sắp xếp tăng dần, lấy k mẫu gần nhất (k = 5)
- *   5. Bỏ phiếu có trọng số:  w_i = 1 / (d_i + ε)
- *        score[label] = Σ_{i ∈ k láng giềng, nhãn_i = label} w_i
- *   6. Nhãn thắng = argmax score; độ tin cậy = score / Σ score
- *
- * Ý nghĩa trọng số: mẫu càng gần thì tiếng nói càng lớn. Nếu d_i = 0 (mẫu
- * trùng khít) thì w_i ≈ 1/ε → rất lớn, gần như quyết định kết quả.
- *
- * @returns {{label:string, source:'knn'|'heuristic', confidence:number,
- *            neighbors:Array<{label:string,distance:number}>}}
+ *   1. v = extractFeatureVector(landmarks)                 → v ∈ R^42
+ *   2. Nếu |dataset| < k → bỏ qua (dùng hình học dự phòng)
+ *   3. d_i = euclideanDistance(v, sample_i)
+ *   4. lấy k = 5 mẫu gần nhất
+ *   5. w_i = 1 / (d_i + ε) ;  score[label] = Σ w_i
+ *   6. nhãn = argmax score ; confidence = score / Σ score
  */
-function classifyWithKNN(landmarks) {
-  const samples = loadSamples();
+function classifyWithKNN(landmarks, samples = loadSamples()) {
   const vector = extractFeatureVector(landmarks);
+  if (!vector || samples.length < K_NEIGHBORS) return null;
 
-  // --- Nhánh dự phòng: chưa đủ dữ liệu (hoặc landmark hỏng) ---------------
-  if (!vector || samples.length < K_NEIGHBORS) {
-    const h = heuristicGesture(landmarks);
-    return {
-      label: h.label,
-      source: 'heuristic',
-      confidence: 0,
-      ratio: h.ratio,
-      neighbors: []
-    };
-  }
-
-  // --- Bước 3: tính khoảng cách tới toàn bộ mẫu ---------------------------
   const scored = samples
     .map((s) => ({ label: s.label, distance: euclideanDistance(vector, s.v) }))
     .filter((s) => Number.isFinite(s.distance))
     .sort((a, b) => a.distance - b.distance);
 
-  if (scored.length < K_NEIGHBORS) {
-    const h = heuristicGesture(landmarks);
-    return { label: h.label, source: 'heuristic', confidence: 0, ratio: h.ratio, neighbors: [] };
-  }
+  if (scored.length < K_NEIGHBORS) return null;
 
-  // --- Bước 4: lấy k láng giềng gần nhất ----------------------------------
   const neighbors = scored.slice(0, K_NEIGHBORS);
-
-  // --- Bước 5: bỏ phiếu có trọng số nghịch đảo khoảng cách -----------------
-  const votes = { dot: 0, dash: 0, neutral: 0 };
+  const votes = {};
+  for (const l of LABELS) votes[l] = 0;
   let total = 0;
   for (const n of neighbors) {
     if (votes[n.label] === undefined) continue;
@@ -301,25 +293,62 @@ function classifyWithKNN(landmarks) {
     total += w;
   }
 
-  // --- Bước 6: chọn nhãn có điểm cao nhất --------------------------------
   let label = 'neutral';
   let best = -Infinity;
   for (const l of LABELS) {
     if (votes[l] > best) { best = votes[l]; label = l; }
   }
 
+  return { label, source: 'knn', confidence: total > 0 ? best / total : 0, neighbors };
+}
+
+/**
+ * Kết hợp k-NN + cổng hình học để quyết định ngón nào đang chạm ngón cái.
+ * @returns {{label:string, source:'knn'|'heuristic', confidence:number,
+ *            ratios:Object<string,number>}}
+ */
+function detectTouchTarget(landmarks) {
+  const ratios = fingerRatios(landmarks);
+  const samples = loadSamples();
+
+  // --- (B) Hình học dự phòng: chọn ngón có tỷ lệ chạm nhỏ nhất ------------
+  let geoBest = null;
+  let geoScore = Infinity;
+  for (const f of FINGERS) {
+    const limit = gateFor(f.key);
+    if (ratios[f.key] < limit) {
+      const score = ratios[f.key] / limit;   // càng nhỏ càng "chạm chắc"
+      if (score < geoScore) { geoScore = score; geoBest = f.key; }
+    }
+  }
+
+  // --- (A) k-NN: chỉ tin khi ngón được đoán thật sự gần ngón cái ----------
+  if (samples.length >= K_NEIGHBORS) {
+    const knn = classifyWithKNN(landmarks, samples);
+    if (knn) {
+      if (knn.label !== 'neutral' && knn.confidence >= 0.45 &&
+          ratios[knn.label] < gateFor(knn.label) * 1.6) {
+        return { label: knn.label, source: 'knn', confidence: knn.confidence, ratios };
+      }
+      // k-NN đoán "neutral" ⇒ chỉ nhận chạm khi hình học rất rõ ràng
+      if (knn.label === 'neutral' && geoBest && geoScore < 0.55) {
+        return { label: geoBest, source: 'knn', confidence: knn.confidence, ratios };
+      }
+      return { label: 'neutral', source: 'knn', confidence: knn.confidence, ratios };
+    }
+  }
+
   return {
-    label,
-    source: 'knn',
-    confidence: total > 0 ? best / total : 0,
-    neighbors
+    label: geoBest || 'neutral',
+    source: 'heuristic',
+    confidence: geoBest ? 1 - Math.min(1, geoScore) : 0,
+    ratios
   };
 }
 
 /* ============================================================================
    PHẦN 2 · A* SEARCH TRÊN CÂY NHỊ PHÂN MORSE
    ----------------------------------------------------------------------------
-   Mô hình hoá không gian trạng thái:
      • Trạng thái = một chuỗi tín hiệu (tiền tố của mã Morse).
      • Trạng thái đầu = "" (gốc cây).
      • Sinh trạng thái kế: nối thêm '.' (nhánh trái) hoặc '-' (nhánh phải).
@@ -327,27 +356,15 @@ function classifyWithKNN(landmarks) {
      • Trạng thái đích = một node có trong từ điển MORSE.
 
    Hàm đánh giá:  f(n) = g(n) + h(n)
-     • g(n) = độ sâu của node n = chi phí thực đã đi (mỗi cạnh = 1).
+     • g(n) = độ sâu của node n (chi phí thực đã đi, mỗi cạnh = 1).
      • h(n) = Levenshtein(n.code, code) — số phép chèn/xoá/thay thế tối thiểu
               để biến chuỗi tại node thành chuỗi người dùng đang nhập.
-              Đây là heuristic "khoảng cách tới đích" rất tự nhiên: node nào
-              gần mã người dùng nhập hơn thì càng đáng được mở rộng trước.
-
-   Levenshtein (quy hoạch động): D[i][j] = số phép biến đổi tối thiểu để biến
-   i ký tự đầu của a thành j ký tự đầu của b:
-        D[i][0] = i,  D[0][j] = j
-        D[i][j] = min(
-            D[i-1][j]   + 1,          // xoá a[i]
-            D[i][j-1]   + 1,          // chèn b[j]
-            D[i-1][j-1] + (a[i]!=b[j])// thay thế (hoặc giữ nguyên nếu bằng)
-        )
    ========================================================================== */
 
-const MAX_DEPTH = 5;   // độ sâu tối đa của cây nhị phân Morse
+const MAX_DEPTH = 5;
 
 /**
  * Khoảng cách chỉnh sửa Levenshtein giữa hai chuỗi (quy hoạch động, O(m·n)).
- * @returns {number} số phép chèn/xoá/thay thế tối thiểu
  */
 function levenshtein(a, b) {
   a = a || '';
@@ -355,19 +372,18 @@ function levenshtein(a, b) {
   const m = a.length;
   const n = b.length;
 
-  // Hàng trước và hàng hiện tại (tối ưu bộ nhớ O(n) thay vì O(m·n))
   let prev = new Array(n + 1);
   let curr = new Array(n + 1);
-  for (let j = 0; j <= n; j++) prev[j] = j;   // D[0][j] = j
+  for (let j = 0; j <= n; j++) prev[j] = j;
 
   for (let i = 1; i <= m; i++) {
-    curr[0] = i;                               // D[i][0] = i
+    curr[0] = i;
     for (let j = 1; j <= n; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
       curr[j] = Math.min(
-        prev[j] + 1,               // xoá
-        curr[j - 1] + 1,           // chèn
-        prev[j - 1] + cost         // thay thế / giữ nguyên
+        prev[j] + 1,
+        curr[j - 1] + 1,
+        prev[j - 1] + cost
       );
     }
     const tmp = prev;
@@ -386,28 +402,20 @@ function commonPrefixLength(a, b) {
 
 /**
  * A* tìm các ký tự Morse gần nhất với chuỗi tín hiệu người dùng.
- *
- * Vì cây chỉ có 2^1 + 2^2 + ... + 2^5 = 62 node, ta duyệt A* tới khi hàng đợi
- * ưu tiên cạn (hoặc chạm trần mở rộng) rồi xếp hạng *toàn bộ* node đích theo
- * h = Levenshtein. Nhờ vậy vừa có "Top 1 để sửa lỗi" vừa có "Top 3 để gợi ý".
- *
- * @param {string} code chuỗi tín hiệu người dùng đang nhập
- * @param {number} limit số kết quả trả về
- * @returns {Array<{char:string, code:string, distance:number, g:number, h:number, f:number}>}
+ * Cây chỉ có 62 node nên duyệt tới khi hàng đợi ưu tiên cạn, rồi xếp hạng
+ * toàn bộ node đích theo h = Levenshtein.
  */
 function aStarMorseSearch(code, limit = 3) {
   if (!code) return [];
 
-  // Hàng đợi ưu tiên (open set) — dùng mảng + tìm min, đủ nhanh với 62 node
   const open = [{ node: '', g: 0, h: levenshtein('', code), f: levenshtein('', code) }];
-  const found = new Map();   // char -> kết quả tốt nhất (khử trùng lặp ký tự)
+  const found = new Map();
   const MAX_EXPANSIONS = 600;
   let expansions = 0;
 
   while (open.length && expansions < MAX_EXPANSIONS) {
     expansions++;
 
-    // --- Pop node có f nhỏ nhất (hoà nhau thì ưu tiên h nhỏ hơn) ---------
     let bestIdx = 0;
     for (let i = 1; i < open.length; i++) {
       if (open[i].f < open[bestIdx].f ||
@@ -417,7 +425,6 @@ function aStarMorseSearch(code, limit = 3) {
     }
     const current = open.splice(bestIdx, 1)[0];
 
-    // --- Kiểm tra trạng thái đích: node có trong từ điển? -----------------
     const char = MORSE[current.node];
     if (char) {
       const existing = found.get(char);
@@ -433,24 +440,15 @@ function aStarMorseSearch(code, limit = 3) {
       }
     }
 
-    // --- Sinh node con nếu chưa chạm độ sâu tối đa ------------------------
     if (current.node.length >= MAX_DEPTH) continue;
     for (const signal of ['.', '-']) {
       const childNode = current.node + signal;
-      const g = current.g + 1;                    // chi phí = độ sâu
-      const h = levenshtein(childNode, code);     // heuristic Levenshtein
+      const g = current.g + 1;
+      const h = levenshtein(childNode, code);
       open.push({ node: childNode, g, h, f: g + h });
     }
   }
 
-  /**
-   * Xếp hạng ứng viên:
-   *   1) h = khoảng cách Levenshtein nhỏ nhất  → gần mã người dùng nhất
-   *   2) f = g + h nhỏ hơn                     → node "rẻ" hơn trên cây
-   *   3) tiền tố chung dài hơn với `code`      → giữ được tín hiệu đầu người dùng
-   *   4) chênh lệch độ dài nhỏ hơn            → ít thêm/bớt tín hiệu hơn
-   *   5) thứ tự chữ cái (đảm bảo kết quả ổn định)
-   */
   return [...found.values()]
     .sort((a, b) =>
       a.distance - b.distance ||
@@ -463,8 +461,55 @@ function aStarMorseSearch(code, limit = 3) {
 }
 
 /* ============================================================================
-   PHẦN 3 · BỘ ĐỆM MORSE · RENDER · COOLDOWN
+   PHẦN 3 · MÁY TRẠNG THÁI CHẠM & BỘ ĐỆM MORSE
+   ----------------------------------------------------------------------------
+   Mỗi ngón là một "nút bấm" vật lý. Ta cần phân biệt 3 loại thao tác:
+     • TAP          — chạm rồi nhả ngay (áp út → chốt từ, út → xoá)
+     • DOUBLE TAP   — 2 lần TAP liên tiếp trong DOUBLE_TAP_MS (áp út → dấu cách)
+     • HOLD         — giữ ≥ HOLD_MS (chỉ ngón út → clear)
+   Chống nhiễu bằng cách chỉ xác nhận trạng thái khi nó ổn định STABLE_FRAMES
+   khung hình liên tiếp; muốn có lệnh mới thì phải NHẢ ngón (về neutral) trước.
    ========================================================================== */
+
+let pinchGate = Number(localStorage.getItem(GATE_KEY)) || 0.34;
+let soundOn = localStorage.getItem(SOUND_KEY) !== 'off';
+
+const touch = {
+  active: null,        // ngón đang được xác nhận là chạm ngón cái
+  candidate: 'neutral',// trạng thái thô của khung hình này
+  frames: 0,           // số khung hình liên tiếp giữ trạng thái candidate
+  startedAt: 0,        // thời điểm bắt đầu chạm
+  holdFired: false,    // ngón út đã kích hoạt clear chưa
+  ringLastTapAt: 0,    // thời điểm chạm áp út gần nhất (để bắt double-tap)
+  lastSignalAt: -Infinity  // thời điểm thêm tín hiệu gần nhất (âm vô cực = chưa có)
+};
+
+/* --- Âm thanh phản hồi (Web Audio API) ----------------------------------- */
+let audioCtx = null;
+
+function beep(freq, dur = 0.07, volume = 0.1) {
+  if (!soundOn) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const t0 = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t0);
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(volume, t0 + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
+  } catch (e) {
+    /* trình duyệt chưa cho phép audio → bỏ qua */
+  }
+}
+
+/* --- Hiển thị ------------------------------------------------------------- */
 
 /** Vẽ lại toàn bộ phần văn bản: bản dịch, mã đang nhập, gợi ý A*. */
 function render() {
@@ -504,7 +549,6 @@ function renderSuggestions() {
       `<b>${item.char}</b>` +
       `<span class="chip-code">${item.code}</span>` +
       `<span class="chip-cost">d=${item.distance}</span>`;
-    // Bấm chip = chốt ngay ký tự đó (bỏ qua phần đang nhập dở)
     chip.addEventListener('click', () => {
       pushLetter(item.char);
       hint.textContent = `A* → ${item.char} (${item.code})`;
@@ -526,7 +570,10 @@ function renderModeBadges() {
   trainerModeEl.classList.toggle('is-knn', mode === 'knn');
 
   const counts = sampleCounts(samples);
-  for (const l of LABELS) countEls[l].textContent = counts[l];
+  document.querySelectorAll('.sample-button').forEach((btn) => {
+    const b = btn.querySelector('b');
+    if (b) b.textContent = counts[btn.dataset.label] ?? 0;
+  });
 }
 
 /** Nối ký tự vào văn bản đã dịch. */
@@ -534,26 +581,75 @@ function pushLetter(char) {
   text += char;
 }
 
+/** Bắn thông báo ngắn trên khung hình camera ("● chấm", "↵ A"...). */
+let flashTimer = null;
+function flashAction(msg, kind) {
+  actionFlash.textContent = msg;
+  actionFlash.className = 'action-flash show' + (kind ? ` is-${kind}` : '');
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => {
+    actionFlash.className = 'action-flash';
+  }, 900);
+}
+
+/** Cập nhật bảng lệnh 4 ngón theo trạng thái chạm hiện tại. */
+function updateHud() {
+  for (const item of fingerItems) {
+    const on = item.dataset.finger === touch.active;
+    if (item.classList.contains('is-active') !== on) item.classList.toggle('is-active', on);
+  }
+
+  const holding = touch.active === 'pinky' && !touch.holdFired;
+  const pinkyItem = fingerItems.find((i) => i.dataset.finger === 'pinky');
+  if (pinkyItem) pinkyItem.classList.toggle('is-holding', holding);
+
+  if (holding) {
+    const p = Math.min(1, (performance.now() - touch.startedAt) / HOLD_MS);
+    holdFill.style.width = `${(p * 100).toFixed(1)}%`;
+    holdFill.parentElement.classList.add('is-visible');
+  } else {
+    holdFill.style.width = '0%';
+    holdFill.parentElement.classList.remove('is-visible');
+  }
+}
+
+/* --- Lệnh ---------------------------------------------------------------- */
+
+/** Thêm một tín hiệu '.' hoặc '-' vào bộ đệm. */
+function addSignal(signal) {
+  code += signal;
+  hint.textContent = signal === '.' ? 'Đã thêm chấm' : 'Đã thêm gạch';
+  flashAction(signal === '.' ? '● chấm' : '━ gạch', signal === '.' ? 'dot' : 'dash');
+  beep(signal === '.' ? 940 : 640, signal === '.' ? 0.06 : 0.11);
+  render();
+}
+
 /**
- * Chốt ký tự hiện tại.
- * Nếu chuỗi `code` không khớp chính xác từ điển MORSE (dư/thiếu tín hiệu),
- * dùng kết quả Top 1 của A* để tự sửa lỗi thay vì in ra ký tự lỗi.
+ * Chốt ký tự hiện tại. Nếu `code` không khớp chính xác từ điển (dư/thiếu
+ * tín hiệu), dùng Top 1 của A* để tự sửa lỗi.
  */
 function commitLetter() {
-  if (!code) return;
+  if (!code) {
+    hint.textContent = 'Chưa có tín hiệu để chốt';
+    flashAction('↵ chưa có tín hiệu', 'ring');
+    return;
+  }
 
   let char = MORSE[code];
 
   if (char) {
     hint.textContent = `→ ${char}`;
+    flashAction(`↵ ${char}`, 'ring');
   } else {
     const best = aStarMorseSearch(code, 1)[0];
     if (best) {
       char = best.char;
       hint.textContent = `A* sửa lỗi: ${code} → ${best.code} = ${char}`;
+      flashAction(`↵ A* ${char}`, 'ring');
     } else {
-      char = '\uFFFD'; // không có ứng viên nào
+      char = '\uFFFD';
       hint.textContent = 'Mã chưa hợp lệ';
+      flashAction('↵ mã chưa hợp lệ', 'ring');
     }
   }
 
@@ -562,40 +658,139 @@ function commitLetter() {
   render();
 }
 
-/** Thêm một tín hiệu '.' hoặc '-' vào bộ đệm. */
-function addSignal(signal) {
-  code += signal;
-  lastAccepted = Date.now();
-  hint.textContent = signal === '.' ? 'Đã thêm chấm' : 'Đã thêm gạch';
+/** Chốt từ + dấu cách (ngón áp út chạm 2 lần). */
+function addSpace() {
+  commitLetter();
+  text += ' ';
+  hint.textContent = 'Đã thêm dấu cách';
+  flashAction('␣ dấu cách', 'ring');
+  beep(1080, 0.05, 0.08);
   render();
 }
 
-/**
- * Áp dụng kết quả phân loại: cập nhật badge, kiểm tra cooldown rồi nhập tín hiệu.
- * Luật: chỉ nhận tín hiệu khi cử chỉ ĐỔI so với khung trước và đã qua cooldown.
- */
-function applyGesture(result, landmarks) {
-  const labels = {
-    dot: 'Nắm tay · dấu chấm',
-    dash: 'Bàn tay mở · dấu gạch',
-    neutral: 'Đổi cử chỉ để tiếp tục'
-  };
-
-  let prefix = labels[result.label] || 'Đang chờ tay';
-  if (result.source === 'knn') {
-    prefix += ` · k-NN ${(result.confidence * 100).toFixed(0)}%`;
+/** Xoá: lùi 1 tín hiệu trong bộ đệm; nếu bộ đệm rỗng thì lùi 1 ký tự văn bản. */
+function deleteLast() {
+  if (code) {
+    code = code.slice(0, -1);
+    hint.textContent = 'Đã xóa tín hiệu';
+    flashAction('⌫ xoá tín hiệu', 'pinky');
+  } else if (text) {
+    text = Array.from(text).slice(0, -1).join('');
+    hint.textContent = 'Đã xóa 1 ký tự';
+    flashAction('⌫ xoá ký tự', 'pinky');
   } else {
-    prefix += ' · Heuristic';
+    hint.textContent = 'Không còn gì để xoá';
+    flashAction('⌫ trống', 'pinky');
   }
-  badge.textContent = prefix;
+  beep(430, 0.05, 0.08);
+  render();
+}
 
-  const { label } = result;
-  if ((label === 'dot' || label === 'dash') &&
-      label !== lastGesture &&
-      Date.now() - lastAccepted > COOLDOWN_MS) {
-    addSignal(label === 'dot' ? '.' : '-');
+/** Xoá tất cả (ngón út chạm giữ). */
+function clearAll() {
+  code = '';
+  text = '';
+  hint.textContent = 'Đã xóa tất cả';
+  flashAction('🗑 clear — bắt đầu lại', 'clear');
+  beep(320, 0.16, 0.12);
+  render();
+}
+
+/* --- Máy trạng thái chạm -------------------------------------------------- */
+
+function beginTouch(finger, now) {
+  touch.active = finger;
+  touch.startedAt = now;
+  touch.holdFired = false;
+
+  if (finger === 'index' || finger === 'middle') {
+    if (now - touch.lastSignalAt < SIGNAL_GAP_MS) return;
+    touch.lastSignalAt = now;
+    addSignal(finger === 'index' ? '.' : '-');
+    return;
   }
-  lastGesture = label;
+
+  if (finger === 'ring') {
+    // Chạm 2 lần trong cửa sổ DOUBLE_TAP_MS → dấu cách
+    const isDouble = now - touch.ringLastTapAt < DOUBLE_TAP_MS;
+    touch.ringLastTapAt = isDouble ? 0 : now;
+    if (isDouble) addSpace();
+    else commitLetter();
+    beep(760, 0.05, 0.08);
+    return;
+  }
+
+  // pinky: chờ nhả (tap → xoá) hoặc giữ đủ lâu (hold → clear)
+  flashAction('⌫ giữ để clear…', 'pinky');
+}
+
+function endTouch(now) {
+  const finger = touch.active;
+  if (!finger) return;
+
+  if (finger === 'pinky' && !touch.holdFired) {
+    // Nhả trước khi đủ HOLD_MS ⇒ một lần chạm ⇒ xoá
+    if (now - touch.startedAt < HOLD_MS) deleteLast();
+  }
+
+  touch.active = null;
+  touch.holdFired = false;
+}
+
+/**
+ * Huỷ trạng thái chạm mà KHÔNG phát lệnh — dùng khi bàn tay biến mất khỏi
+ * khung hình hoặc tab bị ẩn, để một cú mất dấu tay không bị hiểu thành "xoá".
+ */
+function cancelTouch() {
+  touch.active = null;
+  touch.candidate = 'neutral';
+  touch.frames = 0;
+  touch.holdFired = false;
+  updateHud();
+}
+
+/**
+ * Nạp 1 khung hình landmark vào máy trạng thái.
+ * @returns {object|null} kết quả nhận diện của khung hình
+ */
+function updateTouch(landmarks, now) {
+  const det = detectTouchTarget(landmarks);
+  lastDetection = det;
+
+  // --- Chống nhiễu: chỉ đổi trạng thái khi ổn định STABLE_FRAMES khung ------
+  if (det.label === touch.candidate) touch.frames++;
+  else { touch.candidate = det.label; touch.frames = 1; }
+
+  let stable = touch.active;
+  if (touch.frames >= STABLE_FRAMES) stable = touch.candidate;
+
+  if (stable !== touch.active) {
+    if (touch.active) endTouch(now);
+    if (stable !== 'neutral') beginTouch(stable, now);
+  }
+
+  // --- Giữ ngón út đủ lâu → clear ----------------------------------------
+  if (touch.active === 'pinky' && !touch.holdFired &&
+      now - touch.startedAt >= HOLD_MS) {
+    touch.holdFired = true;
+    clearAll();
+  }
+
+  // --- Nhãn trạng thái trên camera ---------------------------------------
+  const names = {
+    index: 'Trỏ chạm cái · dấu chấm',
+    middle: 'Giữa chạm cái · dấu gạch',
+    ring: 'Áp út chạm cái · chốt từ',
+    pinky: touch.holdFired ? 'Út giữ · đã clear' : 'Út chạm cái · xoá',
+    neutral: 'Sẵn sàng · chạm ngón cái'
+  };
+  let label = names[det.label] || 'Sẵn sàng';
+  label += det.source === 'knn'
+    ? ` · k-NN ${(det.confidence * 100).toFixed(0)}%`
+    : ' · Heuristic';
+  if (badge.textContent !== label) badge.textContent = label;
+
+  return det;
 }
 
 /* ============================================================================
@@ -628,17 +823,36 @@ function onResults(results) {
   const hands = results.multiHandLandmarks;
 
   if (hands && hands.length) {
-    const lm = hands[0];              // chỉ dùng bàn tay đầu tiên
+    const lm = hands[0];
     currentLandmarks = lm;
 
     drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#c9f26b', lineWidth: 4 });
     drawLandmarks(ctx, lm, { color: '#ff7446', lineWidth: 2, radius: 3 });
 
-    // Phân loại bằng k-NN (tự rơi về heuristic nếu thiếu mẫu)
-    applyGesture(classifyWithKNN(lm), lm);
+    // Làm nổi bật ngón cái + ngón đang chạm
+    const thumb = lm[4];
+    if (touch.active) {
+      const fingerTip = lm[FINGER_BY_KEY[touch.active].tip];
+      ctx.beginPath();
+      ctx.moveTo(thumb.x * canvas.width, thumb.y * canvas.height);
+      ctx.lineTo(fingerTip.x * canvas.width, fingerTip.y * canvas.height);
+      ctx.strokeStyle = '#c9f26b';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(fingerTip.x * canvas.width, fingerTip.y * canvas.height, 10, 0, Math.PI * 2);
+      ctx.strokeStyle = '#ff7446';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+
+    updateTouch(lm, performance.now());
+    updateHud();
   } else {
     currentLandmarks = null;
-    lastGesture = '';
+    lastDetection = null;
+    if (touch.active) cancelTouch();
     badge.textContent = 'Đưa một bàn tay vào khung';
   }
 
@@ -661,10 +875,16 @@ async function startCamera() {
     startButton.disabled = true;
     startButton.textContent = 'Đang mở camera…';
 
+    // Mở khoá AudioContext ngay trong thao tác người dùng (yêu cầu của trình duyệt)
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      await audioCtx.resume();
+    } catch (e) { /* không có audio cũng không sao */ }
+
     const stream = await navigator.mediaDevices.getUserMedia({
       video: {
         facingMode: 'user',
-        width: { ideal: CANVAS_W },   // 640×480: đủ cho 21 landmark, nhẹ CPU
+        width: { ideal: CANVAS_W },
         height: { ideal: CANVAS_H }
       },
       audio: false
@@ -698,22 +918,9 @@ async function startCamera() {
 startButton.addEventListener('click', startCamera);
 
 document.querySelector('#letterButton').addEventListener('click', commitLetter);
-document.querySelector('#spaceButton').addEventListener('click', () => {
-  commitLetter();
-  text += ' ';
-  render();
-});
-document.querySelector('#backspaceButton').addEventListener('click', () => {
-  code = code.slice(0, -1);
-  hint.textContent = 'Đã xóa tín hiệu';
-  render();
-});
-document.querySelector('#clearAll').addEventListener('click', () => {
-  code = '';
-  text = '';
-  hint.textContent = 'Đã xóa tất cả';
-  render();
-});
+document.querySelector('#spaceButton').addEventListener('click', addSpace);
+document.querySelector('#backspaceButton').addEventListener('click', deleteLast);
+document.querySelector('#clearAll').addEventListener('click', clearAll);
 
 // --- Bộ huấn luyện k-NN ----------------------------------------------------
 document.querySelectorAll('.sample-button').forEach((btn) => {
@@ -727,16 +934,42 @@ document.querySelector('#clearSamples').addEventListener('click', () => {
     `Đã xóa toàn bộ mẫu — quay về chế độ Heuristic (cần ≥ ${K_NEIGHBORS} mẫu để bật k-NN).`;
 });
 
-/** Cập nhật khu vực trainer (bộ đếm + nhãn chế độ + thông điệp mặc định). */
+// --- Độ nhạy chạm ----------------------------------------------------------
+gateSlider.value = String(pinchGate);
+gateValue.textContent = pinchGate.toFixed(2);
+gateSlider.addEventListener('input', () => {
+  pinchGate = Number(gateSlider.value);
+  gateValue.textContent = pinchGate.toFixed(2);
+  localStorage.setItem(GATE_KEY, String(pinchGate));
+});
+
+// --- Bật/tắt âm thanh ------------------------------------------------------
+function renderSound() {
+  soundToggle.textContent = soundOn ? '🔊 Âm thanh' : '🔇 Tắt tiếng';
+  soundToggle.setAttribute('aria-pressed', String(soundOn));
+}
+soundToggle.addEventListener('click', () => {
+  soundOn = !soundOn;
+  localStorage.setItem(SOUND_KEY, soundOn ? 'on' : 'off');
+  renderSound();
+});
+
+/** Cập nhật khu vực trainer (nhãn chế độ + thông điệp mặc định). */
 function renderTrainer() {
   renderModeBadges();
   const samples = loadSamples();
   if (!samples.length) {
     trainerStatusEl.textContent =
-      `Chưa có mẫu nào. Giữ cử chỉ trong khung hình rồi bấm nút để lưu mẫu — cần ≥ ${K_NEIGHBORS} mẫu để bật k-NN.`;
+      `Chưa có mẫu nào. Giữ tư thế chạm ngón cái rồi bấm "+ Mẫu" để lưu — cần ≥ ${K_NEIGHBORS} mẫu để bật k-NN.`;
   }
 }
+
+// --- Mất focus / ẩn tab: huỷ trạng thái chạm đang dở ------------------------
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) cancelTouch();
+});
 
 // --- Khởi tạo -------------------------------------------------------------
 render();
 renderTrainer();
+renderSound();
