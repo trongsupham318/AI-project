@@ -14,7 +14,7 @@
       <section class="hero">
         <p class="eyebrow">WEBCAM · HAND TRACKING · k-NN · A*</p>
         <h1>Chạm tay, viết <em>Morse.</em></h1>
-        <p class="intro">Chỉ cần <em>chạm ngón cái</em> vào từng ngón tay: trỏ là dấu chấm, giữa là dấu gạch, áp út chốt từ / dấu cách, út để xoá. Cử chỉ được phân loại bằng <em>k-NN</em> (42 chiều, k = 5) có kiểm tra hình học, chuỗi tín hiệu được gợi ý &amp; tự sửa lỗi bằng <em>A*</em> trên cây nhị phân Morse.</p>
+        <p class="intro">Chỉ cần <em>chạm ngón cái</em> vào từng ngón tay: trỏ là dấu chấm, giữa là dấu gạch, áp út (chạm = chốt từ, giữ = dấu cách), út (chạm = xoá, giữ = clear). Cử chỉ được phân loại bằng <em>k-NN</em> (42 chiều, k = 5) có kiểm tra hình học, chuỗi tín hiệu được gợi ý &amp; tự sửa lỗi bằng <em>A*</em> trên cây nhị phân Morse.</p>
       </section>
 
       <section class="workspace">
@@ -46,12 +46,12 @@
             <div class="finger-item" data-finger="ring" role="listitem">
               <span class="finger-glyph">↵</span>
               <span class="finger-name">Áp út</span>
-              <span class="finger-action">1× chốt từ · 2× dấu cách</span>
+              <span class="finger-action">chạm: chốt từ<br />giữ: dấu cách</span>
             </div>
             <div class="finger-item" data-finger="pinky" role="listitem">
               <span class="finger-glyph">⌫</span>
               <span class="finger-name">Út</span>
-              <span class="finger-action">1× xoá · giữ clear</span>
+              <span class="finger-action">chạm: xoá<br />giữ: clear</span>
             </div>
           </div>
           <div class="hold-track"><span id="holdFill" class="hold-fill"></span></div>
@@ -103,14 +103,14 @@
             <button id="soundToggle" class="chip-button" type="button" aria-pressed="true">🔊 Âm thanh</button>
           </div>
 
-          <p class="tip">Mẹo: ngón trỏ và ngón giữa kích hoạt ngay khi chạm, nên hãy nhấc ngón ra khỏi ngón cái giữa hai tín hiệu. Áp út chạm nhanh 2 lần để thêm dấu cách; giữ ngón út khoảng 0,65 giây để xoá toàn bộ.</p>
+          <p class="tip">Mẹo: ngón trỏ và ngón giữa kích hoạt ngay khi chạm, nên hãy nhấc ngón ra khỏi ngón cái giữa hai tín hiệu. Với ngón áp út: <b>chạm rồi nhấc</b> = chốt từ, <b>chạm và giữ</b> khoảng 0,45 giây = dấu cách. Ngón út: chạm = xoá, giữ khoảng 0,65 giây = clear.</p>
         </aside>
       </section>
 
       <section class="guide">
         <div><strong>●</strong><span>Trỏ chạm ngón cái</span><b>Dấu chấm</b></div>
         <div><strong>━</strong><span>Giữa chạm ngón cái</span><b>Dấu gạch</b></div>
-        <div><strong>↵</strong><span>Áp út 1× / 2×</span><b>Chốt từ / Dấu cách</b></div>
+        <div><strong>↵</strong><span>Áp út chạm / giữ</span><b>Chốt từ / Dấu cách</b></div>
         <div><strong>⌫</strong><span>Út chạm / giữ</span><b>Xoá / Clear</b></div>
       </section>
     </main>
