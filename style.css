@@ -88,6 +88,15 @@ button { cursor:pointer; border:0; font:600 13px Manrope, sans-serif; }.primary-
 .chip-button { flex:none; padding:7px 11px; border:1px solid var(--line); border-radius:999px; background:#eeeae0; color:var(--ink); font-size:11px; }
 .chip-button[aria-pressed="false"] { color:var(--muted); }
 
+/* --- Chế độ đặc trưng + dòng debug -------------------------------------- */
+.feature-settings { display:flex; gap:10px; margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
+.feature-settings .setting { flex:1; }
+.feature-settings select,
+.rotate-test select { width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:#fbfaf5; color:var(--ink); font:500 11px Manrope,sans-serif; }
+.feature-settings .check-setting { flex:none; flex-direction:row; align-items:center; gap:6px; padding-bottom:2px; }
+.feature-settings .check-setting input { accent-color:var(--orange); }
+.debug-line { margin:8px 0 0; padding:7px 9px; border-radius:8px; background:#17201c0d; color:var(--muted); font:10px "DM Mono",monospace; line-height:1.4; word-break:break-word; }
+
 @media (max-width:720px) {
   .finger-hud { grid-template-columns:repeat(2,1fr); }
   .finger-action { font-size:9px; }

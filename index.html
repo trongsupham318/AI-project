@@ -14,7 +14,7 @@
       <section class="hero">
         <p class="eyebrow">WEBCAM · HAND TRACKING · k-NN · A*</p>
         <h1>Chạm tay, viết <em>Morse.</em></h1>
-        <p class="intro">Chỉ cần <em>chạm ngón cái</em> vào từng ngón tay: trỏ là dấu chấm, giữa là dấu gạch, áp út (chạm = chốt từ, giữ = dấu cách), út (chạm = xoá, giữ = clear). Cử chỉ được phân loại bằng <em>k-NN</em> (42 chiều, k = 5) có kiểm tra hình học, chuỗi tín hiệu được gợi ý &amp; tự sửa lỗi bằng <em>A*</em> trên cây nhị phân Morse.</p>
+        <p class="intro">Chỉ cần <em>chạm ngón cái</em> vào từng ngón tay: trỏ là dấu chấm, giữa là dấu gạch, áp út (chạm = chốt từ, giữ = dấu cách), út (chạm = xoá, giữ = clear). Cử chỉ được phân loại bằng <em>k-NN</em> (rel12 / canon42 / canon63, k ≤ 5, cần ≥ 3 mẫu mỗi nhãn) có kiểm tra hình học, chuỗi tín hiệu được gợi ý &amp; tự sửa lỗi bằng <em>A*</em> có trọng số tần suất chữ trên cây nhị phân Morse.</p>
       </section>
 
       <section class="workspace">
@@ -94,6 +94,23 @@
             </div>
             <p id="trainerStatus" class="trainer-status">Giữ tư thế chạm ngón cái trong khung hình rồi bấm nút để lưu mẫu. Cần ≥ 3 mẫu cho MỖI nhãn (5 nhãn) để bật k-NN.</p>
           </div>
+
+          <!-- Chế độ đặc trưng dùng cho k-NN -->
+          <div class="feature-settings">
+            <label class="setting" for="featureMode">
+              <span>Đặc trưng k-NN</span>
+              <select id="featureMode">
+                <option value="rel12">rel12 · 12 chiều quan hệ</option>
+                <option value="canon42">canon42 · 42 chiều</option>
+                <option value="canon63">canon63 · 63 chiều (z)</option>
+              </select>
+            </label>
+            <label class="setting check-setting" for="useDepth">
+              <input id="useDepth" type="checkbox" checked />
+              <span>Dùng z</span>
+            </label>
+          </div>
+          <div id="debugLine" class="debug-line">—</div>
 
           <div class="settings">
             <label class="setting" for="pinchGate">

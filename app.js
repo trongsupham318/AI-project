@@ -52,11 +52,15 @@ const holdFill = document.querySelector('#holdFill');
 const gateSlider = document.querySelector('#pinchGate');
 const gateValue = document.querySelector('#pinchGateValue');
 const soundToggle = document.querySelector('#soundToggle');
+const featureModeSelect = document.querySelector('#featureMode');
+const useDepthInput = document.querySelector('#useDepth');
+const debugLineEl = document.querySelector('#debugLine');
 
 /* --- Trạng thái toàn cục -------------------------------------------------- */
 let code = '';               // chuỗi Morse đang nhập dở (ví dụ ".-.")
 let text = '';               // văn bản đã dịch
 let currentLandmarks = null; // 21 landmark của khung hình mới nhất
+let currentHand = null;      // 'Left' | 'Right' từ multiHandedness của MediaPipe
 let lastDetection = null;    // kết quả nhận diện của khung hình mới nhất
 
 const CANVAS_W = 640;            // độ phân giải xử lý mong muốn
@@ -89,7 +93,11 @@ const MIN_PER_LABEL = 3;    // số mẫu tối thiểu cho MỖI nhãn để b�
 const EPSILON = 1e-6;       // epsilon chống chia cho 0 trong trọng số 1/(d+ε)
 const LABELS = ['index', 'middle', 'ring', 'pinky', 'neutral'];
 const LABEL_NAMES = { index: 'Trỏ', middle: 'Giữa', ring: 'Áp út', pinky: 'Út', neutral: 'Chờ' };
-const STORAGE_KEY = 'morseHand.knnSamples.v2';   // v2: nhãn theo ngón tay
+const STORAGE_KEY = 'morseHand.knnSamples.v3';       // v3: lưu landmark thô
+const LEGACY_KEY = 'morseHand.knnSamples.v2';        // dữ liệu vector cũ (không dùng được)
+const MODE_KEY = 'morseHand.featureMode.v1';
+const DEPTH_KEY = 'morseHand.useDepth.v1';
+const FEATURE_MODES = ['rel12', 'canon42', 'canon63'];
 const GATE_KEY = 'morseHand.pinchGate.v1';
 const SOUND_KEY = 'morseHand.sound.v1';
 const MAX_PER_LABEL = 120;  // giới hạn mẫu mỗi nhãn để localStorage không phình
@@ -103,44 +111,134 @@ const FINGERS = [
 ];
 const FINGER_BY_KEY = Object.fromEntries(FINGERS.map((f) => [f.key, f]));
 
+/* --- Đơn vị toạ độ & hệ trục bàn tay ------------------------------------- */
+
 /**
- * Trích xuất vector đặc trưng 42 chiều từ 21 landmark.
- *
- * Công thức (bất biến với vị trí và khoảng cách camera):
- *   1) Tịnh tiến:  p_i' = p_i - p_0            (gốc toạ độ = cổ tay lm[0])
- *   2) Tỷ lệ:      d_max = max_i ||p_i'||
- *                  v_i   = p_i' / d_max
- *   3) Ghép:       v = [x_0, y_0, x_1, y_1, ..., x_20, y_20]  ∈ R^42
- *
- * @param {Array<{x:number,y:number}>} landmarks 21 điểm mốc MediaPipe
- * @returns {number[]|null} vector 42 chiều (null nếu dữ liệu không hợp lệ)
+ * Tỷ lệ khung hình: landmark.x chuẩn hoá theo chiều rộng, .y theo chiều cao,
+ * nên phải nhân x (và z) với aspect để mọi khoảng cách cùng một đơn vị.
  */
-function extractFeatureVector(landmarks) {
+function getAspect() {
+  return (video.videoWidth || CANVAS_W) / (video.videoHeight || CANVAS_H) || 1;
+}
+
+/** Đưa landmark về đơn vị thống nhất: [x·aspect, y, z·aspect] (mục 3.1). */
+function toUnits(landmarks, aspect = getAspect(), useZ = true) {
+  const out = new Array(landmarks.length);
+  for (let i = 0; i < landmarks.length; i++) {
+    const p = landmarks[i];
+    out[i] = [p.x * aspect, p.y, useZ ? (p.z || 0) * aspect : 0];
+  }
+  return out;
+}
+
+/** Tay dùng để lật trục w nhằm đưa cả hai tay về cùng một hệ thuận. */
+const FLIP_HAND = 'Left';
+
+/**
+ * Hệ trục bàn tay (mục 3.2):
+ *   u = normalize(P5 − P0)                  trục dọc bàn tay
+ *   w = normalize((P17−P0) − proj_u(...))   trục ngang trong mặt phẳng lòng bàn tay
+ *   v = cross(u, w)                         pháp tuyến lòng bàn tay
+ * `hand === FLIP_HAND` thì lật dấu w để tay trái/phải cùng một hệ.
+ */
+function handBasis(units, hand) {
+  const o = units[0];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const len = (a) => Math.hypot(a[0], a[1], a[2]);
+
+  const uRaw = sub(units[5], o);
+  const lu = len(uRaw);
+  if (lu < 1e-6) return null;
+  const u = uRaw.map((x) => x / lu);
+
+  const t = sub(units[17], o);
+  const proj = dot(t, u);
+  const wRaw = [t[0] - proj * u[0], t[1] - proj * u[1], t[2] - proj * u[2]];
+  const lw = len(wRaw);
+  if (lw < 1e-6) return null;
+  let w = wRaw.map((x) => x / lw);
+  if (hand === FLIP_HAND) w = w.map((x) => -x);
+
+  const v = [
+    u[1] * w[2] - u[2] * w[1],
+    u[2] * w[0] - u[0] * w[2],
+    u[0] * w[1] - u[1] * w[0]
+  ];
+  return { o, u, w, v };
+}
+
+/**
+ * Canonical pose (mục 3.2): chiếu 21 điểm lên hệ trục bàn tay rồi chia dMax.
+ *   - dims = 63: 3 thành phần (u, w, v) mỗi điểm → 63 chiều.
+ *   - dims = 42: chỉ (u, w) mỗi điểm → 42 chiều.
+ * `useDepth = false` ⇒ đặt z = 0 trước khi tính (canon63 rơi về canon42).
+ */
+function extractCanonical(landmarks, hand, dims, useDepth = true, aspect = getAspect()) {
   if (!landmarks || landmarks.length < 21) return null;
 
-  const ox = landmarks[0].x;
-  const oy = landmarks[0].y;
-  const shifted = [];
-  for (let i = 0; i < 21; i++) {
-    shifted.push([landmarks[i].x - ox, landmarks[i].y - oy]);
-  }
+  const units = toUnits(landmarks, aspect, useDepth);
+  const basis = handBasis(units, hand);
+  if (!basis) return null;
+  const { o, u, w, v } = basis;
 
+  const rel = units.map((p) => [p[0] - o[0], p[1] - o[1], p[2] - o[2]]);
   let dMax = 0;
-  for (const [x, y] of shifted) {
-    const d = Math.hypot(x, y);
+  for (const p of rel) {
+    const d = Math.hypot(p[0], p[1], p[2]);
     if (d > dMax) dMax = d;
   }
   if (dMax < 1e-6) return null;
 
-  const vector = new Array(42);
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const perPoint = dims === 63 ? 3 : 2;
+  const vector = new Array(21 * perPoint);
   for (let i = 0; i < 21; i++) {
-    vector[i * 2] = shifted[i][0] / dMax;
-    vector[i * 2 + 1] = shifted[i][1] / dMax;
+    const p = rel[i];
+    vector[i * perPoint] = dot(p, u) / dMax;
+    vector[i * perPoint + 1] = dot(p, w) / dMax;
+    if (perPoint === 3) vector[i * perPoint + 2] = dot(p, v) / dMax;
   }
   return vector;
 }
 
-/** Khoảng cách Euclidean trong không gian R^42. */
+/**
+ * Đặc trưng quan hệ 12 chiều (mục 3.3) — luôn dùng 2D (x·aspect, y), không dùng z:
+ *   1–4 : 4 tỉ lệ ‖P4 − P_{8,12,16,20}‖ / palm
+ *   5–7 : 3 khoảng cách đầu ngón kề nhau / palm
+ *   8–11: 4 góc gập tại PIP (chia π để về [0, 1])
+ *   12  : ‖P4 − P5‖ / palm  (độ mở ngón cái)
+ */
+function extractRelational(landmarks, aspect = getAspect()) {
+  if (!landmarks || landmarks.length < 21) return null;
+
+  const p = landmarks.map((l) => [l.x * aspect, l.y]);
+  const palm = Math.hypot(p[9][0] - p[0][0], p[9][1] - p[0][1]);
+  if (palm < 1e-6) return null;
+  const dist = (a, b) => Math.hypot(p[a][0] - p[b][0], p[a][1] - p[b][1]);
+
+  const out = [];
+  for (const tip of [8, 12, 16, 20]) out.push(dist(4, tip) / palm);              // 1–4
+  for (const [a, b] of [[8, 12], [12, 16], [16, 20]]) out.push(dist(a, b) / palm); // 5–7
+  for (const [mcp, pip, tip] of [[5, 6, 8], [9, 10, 12], [13, 14, 16], [17, 18, 20]]) {
+    const ax = p[mcp][0] - p[pip][0], ay = p[mcp][1] - p[pip][1];
+    const bx = p[tip][0] - p[pip][0], by = p[tip][1] - p[pip][1];
+    const den = (Math.hypot(ax, ay) * Math.hypot(bx, by)) || EPSILON;
+    const cos = Math.max(-1, Math.min(1, (ax * bx + ay * by) / den));
+    out.push(Math.acos(cos) / Math.PI);                                          // 8–11
+  }
+  out.push(dist(4, 5) / palm);                                                   // 12
+  return out;
+}
+
+/** Vector đặc trưng theo chế độ: 'rel12' | 'canon42' | 'canon63'. */
+function extractFeatures(landmarks, hand, mode = featureMode, aspect = getAspect(), depth = useDepth) {
+  if (mode === 'canon63') return extractCanonical(landmarks, hand, 63, depth, aspect);
+  if (mode === 'canon42') return extractCanonical(landmarks, hand, 42, depth, aspect);
+  return extractRelational(landmarks, aspect);
+}
+
+/** Khoảng cách Euclidean trong không gian vector đặc trưng. */
 function euclideanDistance(a, b) {
   if (!a || !b || a.length !== b.length) return Infinity;
   let sum = 0;
@@ -156,8 +254,13 @@ function euclideanDistance(a, b) {
 /**
  * Bộ mẫu được cache trong bộ nhớ: detectTouchTarget() chạy ~30 lần/giây nên
  * không thể JSON.parse localStorage mỗi khung hình. Cache bị xoá mỗi khi ghi.
+ * Mẫu lưu dạng landmark thô { label, lm: [[x,y,z]×21], hand, aspect } nên đổi
+ * featureMode không phải thu lại mẫu; vector được tính & cache riêng.
  */
 let sampleCache = null;
+let sampleVersion = 0;
+let vectorCache = { key: '', items: [] };
+let legacyV2Count = 0;
 
 /** Đọc bộ dữ liệu mẫu (đã cache) từ localStorage. */
 function loadSamples() {
@@ -167,12 +270,19 @@ function loadSamples() {
     const parsed = raw ? JSON.parse(raw) : [];
     sampleCache = Array.isArray(parsed)
       ? parsed.filter(
-          (s) => s && LABELS.includes(s.label) && Array.isArray(s.v) && s.v.length === 42
+          (s) => s && LABELS.includes(s.label) && Array.isArray(s.lm) && s.lm.length >= 21
         )
       : [];
   } catch (e) {
     console.warn('Không đọc được mẫu k-NN:', e);
     sampleCache = [];
+  }
+
+  try {
+    const legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) || '[]');
+    legacyV2Count = Array.isArray(legacy) ? legacy.length : 0;
+  } catch (e) {
+    legacyV2Count = 0;
   }
   return sampleCache;
 }
@@ -180,11 +290,32 @@ function loadSamples() {
 /** Ghi bộ dữ liệu mẫu xuống localStorage. */
 function saveSamples(samples) {
   sampleCache = samples;
+  sampleVersion++;
+  vectorCache = { key: '', items: [] };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(samples));
   } catch (e) {
     console.warn('Không lưu được mẫu k-NN:', e);
   }
+}
+
+/** Vector hoá toàn bộ mẫu theo featureMode + useDepth hiện tại (cache theo khoá). */
+function sampleVectors(samples = loadSamples()) {
+  const key = `${featureMode}|${useDepth ? 'z' : '2d'}|${sampleVersion}|${samples.length}`;
+  if (vectorCache.key === key) return vectorCache.items;
+
+  const items = [];
+  for (const s of samples) {
+    const v = extractFeatures(s.lm, s.hand, featureMode, s.aspect || getAspect(), useDepth);
+    if (v) items.push({ label: s.label, v });
+  }
+  vectorCache = { key, items };
+  return items;
+}
+
+/** Đổi chế độ đặc trưng / z ⇒ phải tính lại vector từ landmark thô. */
+function invalidateVectorCache() {
+  vectorCache = { key: '', items: [] };
 }
 
 /** Đếm số mẫu theo từng nhãn. */
@@ -223,14 +354,16 @@ function currentMode(samples = loadSamples()) {
 
 /**
  * Thu thập 1 mẫu huấn luyện từ khung hình hiện tại.
- * Mẫu được lưu dạng { label, v: number[42] } (làm tròn 3 chữ số thập phân).
+ * Mẫu lưu dạng landmark thô { label, lm: number[21][3], hand, aspect } để có thể
+ * đổi featureMode mà không cần thu lại; vector chỉ dùng để kiểm tra hợp lệ.
  */
 function addSample(label) {
   if (!currentLandmarks) {
     trainerStatusEl.textContent = '⚠️ Chưa thấy bàn tay — hãy đưa tay vào khung hình.';
     return;
   }
-  const vector = extractFeatureVector(currentLandmarks);
+  const aspect = getAspect();
+  const vector = extractFeatures(currentLandmarks, currentHand, featureMode, aspect, useDepth);
   if (!vector) {
     trainerStatusEl.textContent = '⚠️ Không trích xuất được đặc trưng, thử lại.';
     return;
@@ -242,14 +375,23 @@ function addSample(label) {
     return;
   }
 
-  samples.push({ label, v: vector.map((n) => Math.round(n * 1000) / 1000) });
+  samples.push({
+    label,
+    lm: currentLandmarks.slice(0, 21).map((p) => [
+      Math.round(p.x * 1e5) / 1e5,
+      Math.round(p.y * 1e5) / 1e5,
+      Math.round((p.z || 0) * 1e5) / 1e5
+    ]),
+    hand: currentHand || null,
+    aspect: Math.round(aspect * 1000) / 1000
+  });
   saveSamples(samples);
   renderTrainer();
 
   const mode = currentMode(samples);
   if (mode === 'knn') {
     trainerStatusEl.textContent =
-      `Đã lưu mẫu "${label}". Tổng ${samples.length} mẫu → k-NN (k=${effectiveK(samples)}) đang hoạt động.`;
+      `Đã lưu mẫu "${label}". Tổng ${samples.length} mẫu → k-NN (k=${effectiveK(samples)}, ${featureMode}) đang hoạt động.`;
   } else {
     const missing = missingLabels(samples);
     trainerStatusEl.textContent =
@@ -294,7 +436,7 @@ function gateFor(fingerKey) {
 /**
  * Phân loại cử chỉ bằng k-NN có trọng số nghịch đảo khoảng cách.
  *
- *   1. v = extractFeatureVector(landmarks)                 → v ∈ R^42
+ *   1. v = extractFeatures(landmarks, hand)                → rel12 / canon42 / canon63
  *   2. Nếu chưa đủ MIN_PER_LABEL mẫu cho mỗi nhãn → bỏ qua (dùng hình học dự phòng)
  *   3. d_i = euclideanDistance(v, sample_i)
  *   4. lấy k = min(K_NEIGHBORS, số mẫu ít nhất của một nhãn) mẫu gần nhất
@@ -302,14 +444,14 @@ function gateFor(fingerKey) {
  *   6. nhãn = argmax score ; confidence = score / Σ score
  */
 function classifyWithKNN(landmarks, samples = loadSamples()) {
-  const vector = extractFeatureVector(landmarks);
+  const vector = extractFeatures(landmarks, currentHand, featureMode, getAspect(), useDepth);
   if (!vector) return null;
 
   const counts = sampleCounts(samples);
   if (!labelsReady(counts)) return null;
   const k = effectiveK(samples);
 
-  const scored = samples
+  const scored = sampleVectors(samples)
     .map((s) => ({ label: s.label, distance: euclideanDistance(vector, s.v) }))
     .filter((s) => Number.isFinite(s.distance))
     .sort((a, b) => a.distance - b.distance);
@@ -513,6 +655,11 @@ function aStarMorseSearch(code, limit = 3) {
 
 let pinchGate = Number(localStorage.getItem(GATE_KEY)) || 0.34;
 let soundOn = localStorage.getItem(SOUND_KEY) !== 'off';
+
+/* --- Chế độ đặc trưng (lưu lựa chọn vào localStorage) -------------------- */
+const savedMode = localStorage.getItem(MODE_KEY);
+let featureMode = FEATURE_MODES.includes(savedMode) ? savedMode : 'rel12';
+let useDepth = localStorage.getItem(DEPTH_KEY) !== 'off';
 
 const touch = {
   active: null,        // ngón đang được xác nhận là chạm ngón cái
@@ -835,6 +982,14 @@ function updateTouch(landmarks, now) {
     : ' · Heuristic';
   if (badge.textContent !== label) badge.textContent = label;
 
+  // --- Dòng debug: chế độ đặc trưng, tay, nhãn, confidence, khoảng cách gần nhất
+  if (debugLineEl) {
+    const src = det.source === 'knn' ? `k-NN ${(det.confidence * 100).toFixed(0)}%` : 'Heuristic';
+    const near = det.nearest != null ? ` · d=${det.nearest.toFixed(3)}` : '';
+    const debug = `${featureMode}${useDepth ? '+z' : ''} · tay ${currentHand || '?'} · ${det.label} · ${src}${near}`;
+    if (debugLineEl.textContent !== debug) debugLineEl.textContent = debug;
+  }
+
   return det;
 }
 
@@ -870,6 +1025,7 @@ function onResults(results) {
   if (hands && hands.length) {
     const lm = hands[0];
     currentLandmarks = lm;
+    currentHand = results.multiHandedness?.[0]?.label || null;
 
     drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#c9f26b', lineWidth: 4 });
     drawLandmarks(ctx, lm, { color: '#ff7446', lineWidth: 2, radius: 3 });
@@ -896,6 +1052,7 @@ function onResults(results) {
     updateHud();
   } else {
     currentLandmarks = null;
+    currentHand = null;
     lastDetection = null;
     if (touch.active) cancelTouch();
     badge.textContent = 'Đưa một bàn tay vào khung';
@@ -1005,11 +1162,34 @@ function renderTrainer() {
   const samples = loadSamples();
   if (currentMode(samples) !== 'knn') {
     const missing = missingLabels(samples);
-    trainerStatusEl.textContent = samples.length
-      ? `Đã có ${samples.length} mẫu nhưng chưa đủ ${MIN_PER_LABEL} mẫu/nhãn — còn thiếu: ${missing || '—'}.`
-      : `Chưa có mẫu nào. Giữ tư thế chạm ngón cái rồi bấm "+ Mẫu" để lưu — cần ≥ ${MIN_PER_LABEL} mẫu cho MỖI nhãn (5 nhãn) để bật k-NN.`;
+    if (!samples.length && legacyV2Count) {
+      trainerStatusEl.textContent =
+        `Có ${legacyV2Count} mẫu v2 cũ (vector 42 chiều) không dùng được với v3 — hãy thu lại mẫu (≥ ${MIN_PER_LABEL} mẫu/nhãn).`;
+    } else {
+      trainerStatusEl.textContent = samples.length
+        ? `Đã có ${samples.length} mẫu nhưng chưa đủ ${MIN_PER_LABEL} mẫu/nhãn — còn thiếu: ${missing || '—'}.`
+        : `Chưa có mẫu nào. Giữ tư thế chạm ngón cái rồi bấm "+ Mẫu" để lưu — cần ≥ ${MIN_PER_LABEL} mẫu cho MỖI nhãn (5 nhãn) để bật k-NN.`;
+    }
   }
 }
+
+// --- Chế độ đặc trưng k-NN --------------------------------------------------
+featureModeSelect.value = featureMode;
+useDepthInput.checked = useDepth;
+
+featureModeSelect.addEventListener('change', () => {
+  featureMode = FEATURE_MODES.includes(featureModeSelect.value) ? featureModeSelect.value : 'rel12';
+  localStorage.setItem(MODE_KEY, featureMode);
+  invalidateVectorCache();
+  renderTrainer();
+});
+
+useDepthInput.addEventListener('change', () => {
+  useDepth = useDepthInput.checked;
+  localStorage.setItem(DEPTH_KEY, useDepth ? 'on' : 'off');
+  invalidateVectorCache();
+  renderTrainer();
+});
 
 // --- Mất focus / ẩn tab: huỷ trạng thái chạm đang dở ------------------------
 document.addEventListener('visibilitychange', () => {
