@@ -29,9 +29,12 @@ Toàn bộ quá trình xử lý diễn ra ngay trên trình duyệt (*client-sid
 
 - 🎥 **Nhận diện bàn tay theo thời gian thực** — Theo dõi tối đa 1 bàn tay (`maxNumHands: 1`) với độ tin cậy phát hiện và theo dõi (*detection/tracking confidence*) ở mức `0.7`.
 - 🖐️ **4 ngón chức năng chạm ngón cái** — Mỗi lần một ngón chạm vào ngón cái là một lệnh: **ngón trỏ → dấu chấm**, **ngón giữa → dấu gạch**, **ngón áp út** (chạm → chốt từ, giữ → dấu cách), **ngón út** (chạm → xoá, giữ → clear). Không còn phải nắm/mở cả bàn tay, cũng không phải chờ cooldown.
-- 🧠 **Phân loại cử chỉ bằng k-NN** — Chọn chế độ đặc trưng ngay trên giao diện: `rel12` (12 chiều quan hệ: 4 tỉ lệ ngón cái–đầu ngón, 3 khoảng cách đầu ngón kề, 4 góc gập, độ mở ngón cái — bất biến xoay), `canon42` / `canon63` (chiếu landmark vào hệ trục bàn tay từ `lm0/lm5/lm17`, `canon63` dùng thêm trục z). `classifyWithKNN()` tìm các láng giềng gần nhất theo khoảng cách Euclidean và bỏ phiếu có trọng số `1/(d+ε)` cho 5 nhãn `index` / `middle` / `ring` / `pinky` / `neutral`.
-- 💾 **Mẫu lưu dạng landmark thô** — Mỗi mẫu là `{label, lm, hand, aspect}` trong `localStorage` (`morseHand.knnSamples.v3`), vector được tính lại khi đổi chế độ đặc trưng ⇒ **không phải thu lại mẫu** khi so sánh 3 chế độ.
-- 🎓 **Interactive Trainer (huấn luyện trực tiếp)** — Năm nút `+ Trỏ`, `+ Giữa`, `+ Áp út`, `+ Út`, `+ Chờ` kèm bộ đếm và nút `Xóa mẫu`; bộ dữ liệu được lưu vào `localStorage` nên không mất khi tải lại trang. k-NN chỉ bật khi **MỖI nhãn có ≥ 3 mẫu**; k hiệu dụng = `min(5, số mẫu ít nhất của một nhãn)`. Khi chưa đủ, hệ thống dùng **heuristic hình học** và hiển thị rõ nhãn còn thiếu (ví dụ *"còn thiếu: Chờ×2, Út×1"*).
+- 🧠 **Phân loại cử chỉ bằng k-NN** — Chọn kiểu nhận diện ngay trên giao diện: `rel12` (12 chiều quan hệ: 4 tỉ lệ ngón cái–đầu ngón, 3 khoảng cách đầu ngón kề, 4 góc gập, độ mở ngón cái — bất biến xoay), `canon42` / `canon63` (chiếu landmark vào hệ trục bàn tay từ `lm0/lm5/lm17`, `canon63` dùng thêm trục z). `classifyWithKNN()` tìm các láng giềng gần nhất theo khoảng cách Euclidean và bỏ phiếu có trọng số `1/(d+ε)` cho 5 nhãn `index` / `middle` / `ring` / `pinky` / `neutral`.
+- 💾 **Mẫu lưu dạng landmark thô** — Mỗi mẫu là `{label, lm, hand, aspect}` trong `localStorage` (`morseHand.knnSamples.v3`), vector được tính lại khi đổi kiểu nhận diện ⇒ **không phải thu lại mẫu** khi so sánh 3 kiểu.
+- 🎓 **Luyện mẫu trực tiếp** — Năm nút `Lưu mẫu: Trỏ`, `Giữa`, `Áp út`, `Út`, `Chờ` kèm bộ đếm `x/3` và nút `Xóa mẫu`; dữ liệu lưu vào `localStorage` nên không mất khi tải lại trang. Cách nhận diện đã hiệu chỉnh chỉ bật khi **MỖI nhãn có ≥ 3 mẫu**; k hiệu dụng = `min(5, số mẫu ít nhất của một nhãn)`. Khi chưa đủ, hệ thống dùng **cách nhận diện cơ bản** và hiển thị rõ nhãn còn thiếu (ví dụ *"còn thiếu: Chờ×2, Út×1"*).
+- 📱 **Bàn phím quét song song Morse** — Chuyển chế độ bằng công tắc **Morse / Bàn phím quét**; bảng quét 3 cấp **nhóm → ô → ký tự** với 4 ô lớn theo 4 ngón, breadcrumb, nháy ô vừa chọn và gợi ý chữ tiếp theo bằng **bigram** (bật/tắt được, mặc định bật). Giữ **Áp út** = dấu cách; giữ **Út** = quay lại 1 cấp (ở cấp 1 thì xoá 1 ký tự); tự về cấp 1 sau `8 giây` không thao tác. Bố cục mặc định là `alphabet`, có thể đổi sang `freq` bằng `?scanLayout=freq` mà không sửa logic.
+- 📖 **Bảng mã Morse trực quan** — Bảng A–Z, 0–9 và dấu câu sinh trực tiếp từ `MORSE`, sáng ô theo **tiền tố** đang gõ (ô khớp chính xác màu `--lime`, ô cùng tiền tố viền `--orange`); thu gọn/mở được và tự đóng khi ở chế độ bàn phím quét.
+- 🖱️ **Chế độ thử bằng chuột** — Bấm **Thử bằng chuột** hoặc mở `?demo=1` để dùng ứng dụng không cần webcam: phím `1–4` mô phỏng chạm 4 ngón, `Shift+3` / `Shift+4` mô phỏng giữ Áp út / Út; bấm chuột vào ô quét cũng là một lần chạm.
 - 🔭 **A\* Search gợi ý & tự sửa lỗi** — `aStarMorseSearch()` duyệt cây nhị phân Morse với `f(n) = g(n) + h(n)` (`h` = Levenshtein). Kết quả xếp theo `distance + 0.6·charCost` (tần suất unigram/bigram từ danh sách ~350 từ tiếng Việt không dấu), nhưng **ký tự khớp chính xác (distance = 0) luôn hạng 1**. Top 3 ký tự hiện thành **chip bấm được**; nếu mã nhập không khớp từ điển, `commitLetter()` dùng Top 1 để sửa lỗi thay vì in ký tự `�`.
 - 🔤 **Giải mã Morse đầy đủ A–Z, 0–9 và dấu câu** — `MORSE` có 40 ký tự, thêm `.` (`.-.-.-`), `,` (`--..--`), `?` (`..--..`), `!` (`-.-.--`); cây A* sâu tối đa 6 tín hiệu.
 - ⏱️ **Máy trạng thái chạm (*tap / hold*)** — Một lệnh chỉ được phát ra khi trạng thái chạm **ổn định 2 khung hình** và **được nhả** trước đó, nên giữ nguyên tư thế không sinh lệnh lặp. Hai ngón phức tạp phân biệt *chạm* với *giữ* theo đúng một ngưỡng thời gian: **áp út** chạm → chốt từ, giữ `450ms` → dấu cách; **út** chạm → xoá, giữ `650ms` → clear (có thanh tiến trình). Không còn thao tác *chạm 2 lần* nên không phải canh nhịp gõ.
@@ -46,12 +49,23 @@ Toàn bộ quá trình xử lý diễn ra ngay trên trình duyệt (*client-sid
 
 ## 🆕 Cập nhật v3 (nhánh `feat/morse-v3`)
 
-- **3 chế độ đặc trưng**: `rel12` (mặc định, bất biến xoay trong mặt phẳng ảnh), `canon42`, `canon63` — chọn ngay dưới bảng TRAINER, lựa chọn lưu trong `localStorage`. Mẫu lưu landmark thô nên **đổi chế độ không phải thu lại mẫu**.
-- **Điều kiện bật k-NN**: mỗi nhãn ≥ 3 mẫu; k hiệu dụng = `min(5, số mẫu ít nhất của một nhãn)`; nếu chỉ có dữ liệu v2 cũ, trainer báo *"cần thu lại mẫu"*.
+- **3 chế độ đặc trưng**: `rel12` (mặc định, bất biến xoay trong mặt phẳng ảnh), `canon42`, `canon63` — chọn ngay dưới mục **Luyện mẫu**, lựa chọn lưu trong `localStorage`. Mẫu lưu landmark thô nên **đổi kiểu nhận diện không phải thu lại mẫu**.
+- **Điều kiện bật k-NN**: mỗi nhãn ≥ 3 mẫu; k hiệu dụng = `min(5, số mẫu ít nhất của một nhãn)`; nếu chỉ có dữ liệu v2 cũ, ứng dụng báo *"cần lưu lại mẫu"*.
 - **A\* có tần suất**: thêm dấu câu `. , ? !`, `MAX_DEPTH = 6`, xếp hạng `distance + 0.6·(−log₁₀P)` từ unigram/bigram (Laplace α = 0,5) trên ~350 từ tiếng Việt không dấu; **mã khớp chính xác luôn hạng 1**.
-- **Kiểm tra nhanh**: mở DevTools → chạy `__selfCheck()` **một lần** (bảng PASS/FAIL cho bất biến xoay 30°, A* exact/ambiguous/dấu câu, điều kiện mẫu). Nút **Test xoay 5s** đo % khung hình khớp ngón mong đợi + confidence trung bình cho từng chế độ.
+- **Kiểm tra nhanh**: mở DevTools → chạy `__selfCheck()` **một lần** (bảng PASS/FAIL cho bất biến xoay 30°, A* exact/ambiguous/dấu câu, điều kiện mẫu, các ca bàn phím quét). Nút **Kiểm tra 5 giây** đo % khung hình khớp ngón mong đợi + confidence trung bình cho từng kiểu nhận diện.
 
-**Quy trình kiểm tra thủ công (~5 phút):** bật camera → thu 3 mẫu/nhãn ở 3 góc roll (thẳng, nghiêng trái ~20°, nghiêng phải ~20°) → với mỗi `featureMode` chạy *Test xoay 5s* cho trỏ + giữa theo roll ±45°, nghiêng lòng bàn tay ±30°, yaw nhẹ → giữ `rel12` nếu `canon63` không hơn rõ; gõ thử 1 từ ngắn kèm dấu câu để kiểm tra chip gợi ý.
+**Quy trình kiểm tra thủ công (~5 phút):** bật camera → thu 3 mẫu/nhãn ở 3 góc roll (thẳng, nghiêng trái ~20°, nghiêng phải ~20°) → với mỗi kiểu nhận diện chạy *Kiểm tra 5 giây* cho trỏ + giữa theo roll ±45°, nghiêng lòng bàn tay ±30°, yaw nhẹ → giữ `rel12` nếu `canon63` không hơn rõ; gõ thử 1 từ ngắn kèm dấu câu để kiểm tra chip gợi ý.
+
+---
+
+## 🆕 Cập nhật Giai đoạn 2 (nhánh `feat/ban-phim-quet`)
+
+- **Bàn phím quét chạy song song Morse** — `inputMode` (`morse` | `scan`) lưu trong `localStorage`; toàn bộ sự kiện ngón đi qua bộ định tuyến `handleFingerEvent(finger, kind)` → `morseHandle` / `scanHandle`, nên hành vi Morse cũ không đổi. Chuyển chế độ sẽ `cancelTouch()`, xoá bộ đệm Morse và reset bàn phím quét nhưng **giữ nguyên văn bản đã dịch**.
+- **Bố cục quét là dữ liệu** — `SCAN_LAYOUTS` chứa `alphabet` (mặc định) và `freq`; đổi bố cục không phải sửa logic. Mỗi cấp có 4 ô lớn theo 4 ngón; ô 1 chữ chốt ngay, ô 2 chữ mở cấp 3 (Trỏ = chữ đầu, Giữa = chữ sau).
+- **Cử chỉ quét** — chạm = chọn; giữ Áp út = dấu cách; giữ Út = quay lại 1 cấp, ở cấp 1 thì xoá 1 ký tự; **không có cử chỉ xoá tất cả** (chỉ dùng nút trên màn hình); tự về cấp 1 sau `SCAN_IDLE_MS = 8000`.
+- **Gợi ý bigram** — công tắc **Gợi ý chữ tiếp theo** (mặc định bật) tô ô gợi ý bằng `--lime`; trạng thái lưu ở `morseHand.scanSuggest.v1`.
+- **Giao diện** — khung camera cố định tỉ lệ `4:3` (không còn bị kéo dọc), phần hiệu chỉnh gom vào khối thu gọn; bảng mã Morse sinh từ `MORSE`; nhãn kỹ thuật đổi sang *Nhận diện cơ bản* / *Nhận diện đã hiệu chỉnh*, *Luyện mẫu*, *Kiểu nhận diện*, *Kiểm tra khi xoay tay*. Nút **? Hướng dẫn** mở hộp thoại 4 bước.
+- **`__selfCheck` mở rộng** — kiểm tra thêm các ca bàn phím quét: `['index','ring'] → E`, `['index','index','index'] → A`, `['index','index','middle'] → B`, `['pinky','pinky'] → Z`, giữ Út ở cấp 2 → về cấp 1, giữ Út ở cấp 1 → xoá 1 ký tự, cùng các ca Morse cũ.
 
 ---
 
@@ -115,7 +129,7 @@ flowchart LR
 
 > 🧠 **Vì sao k-NN vẫn là "bộ não" phân loại?** Cách đếm ngón cổ điển (`fingersUp()`) chỉ so sánh trục `y` nên sai khi xoay nghiêng tay hoặc đổi tay trái/phải, và **không thể** phát hiện "ngón nào đang chạm ngón cái" vì tư thế chạm không làm ngón duỗi ra. Đặc trưng `rel12` và canonical pose ở đây loại bỏ ảnh hưởng của **vị trí**, **khoảng cách camera** và **góc xoay** (khi xoay trong mặt phẳng ảnh, `rel12` bất biến tuyệt đối), nên k-NN (k ≤ 5) học trực tiếp 5 tư thế chạm từ chính bàn tay bạn. Ngoài ra mỗi quyết định của k-NN còn phải qua **cổng hình học** `r_i = ‖tip_cái − tip_i‖ / ‖cổ tay − khớp giữa‖`, nhờ vậy không thể phát lệnh khi bàn tay đang mở. Mẹo: thu mẫu ở **nhiều góc tay và khoảng cách camera khác nhau** để bộ phân loại bền vững hơn.
 
-> 🎓 **Chế độ heuristic:** Khi chưa đủ `3` mẫu cho mỗi nhãn, ứng dụng vẫn chạy được bằng heuristic tỷ lệ khoảng cách (đã bất biến với góc nghiêng). Nhãn chế độ hiển thị ở góc phải thanh tiêu đề camera (`Heuristic` màu xám → `k-NN · k=<k hiệu dụng>` màu xanh `--lime`); dòng `#debugLine` dưới trainer hiện thêm chế độ đặc trưng, tay trái/phải, nhãn, confidence và khoảng cách tới mẫu gần nhất.
+> 🎓 **Cách nhận diện cơ bản:** Khi chưa đủ `3` mẫu cho mỗi nhãn, ứng dụng vẫn chạy được bằng heuristic tỷ lệ khoảng cách (đã bất biến với góc nghiêng). Nhãn hiển thị ở góc phải thanh tiêu đề camera (`Nhận diện cơ bản` màu xám → `Nhận diện đã hiệu chỉnh` màu xanh `--lime`); dòng `#debugLine` dưới phần luyện mẫu hiện thêm kiểu nhận diện, tay trái/phải, nhãn, confidence và khoảng cách tới mẫu gần nhất.
 
 ---
 
@@ -234,7 +248,7 @@ Hàm `holdThreshold(finger)` trả về ngưỡng giữ của từng ngón (`0` 
 | **MediaDevices `getUserMedia`** (WebRTC / Media Capture API) | Yêu cầu quyền và mở luồng webcam trực tiếp từ trình duyệt: `facingMode: 'user'`, độ phân giải lý tưởng **640×480**, không thu âm (`audio: false`); có xử lý lỗi (*try/catch*) khi người dùng từ chối quyền |
 | **HTML5 Canvas 2D API** | Bề mặt vẽ (*rendering surface*): đồng bộ kích thước theo `videoWidth`/`videoHeight`, vẽ khung hình gốc (`drawImage`) rồi chồng lớp khung xương lên trên theo từng frame |
 | **Google Fonts** | Bộ đôi font chữ **Manrope** (nội dung) và **DM Mono** (hiển thị mã Morse/monospace) qua `@import` trong CSS |
-| **Web Storage API (`localStorage`)** | Lưu bền bộ dữ liệu mẫu huấn luyện k-NN (khoá `morseHand.knnSamples.v2`), ngưỡng độ nhạy chạm (`morseHand.pinchGate.v1`) và tuỳ chọn âm thanh (`morseHand.sound.v1`) |
+| **Web Storage API (`localStorage`)** | Lưu bền bộ dữ liệu mẫu luyện (khoá `morseHand.knnSamples.v3`), ngưỡng độ nhạy chạm (`morseHand.pinchGate.v1`), tuỳ chọn âm thanh (`morseHand.sound.v1`), chế độ nhập (`morseHand.inputMode.v1`) và công tắc gợi ý bigram (`morseHand.scanSuggest.v1`) |
 | **Web Audio API** | Phát tiếng bíp phản hồi cho từng lệnh (`AudioContext` + `OscillatorNode` + `GainNode`), tần số khác nhau cho chấm / gạch / chốt từ / xoá / clear |
 | **Thuật toán tự cài đặt** | **k-NN** (Euclidean ℝ⁴² + bỏ phiếu trọng số nghịch đảo khoảng cách) và **A\*** (cây nhị phân Morse + heuristic Levenshtein) — 100% Vanilla JS, không thư viện ML |
 
@@ -296,7 +310,9 @@ Sau đó mở trình duyệt tại địa chỉ được hiển thị trên term
 3. Chạm **ngón trỏ** vào đầu ngón cái → thêm `.` ; chạm **ngón giữa** vào ngón cái → thêm `-`. Nhấc ngón ra giữa hai tín hiệu.
 4. Chạm **ngón áp út** vào ngón cái rồi nhấc ra để chốt từ; **chạm và giữ** khoảng `0,45 giây` để chốt từ + thêm dấu cách.
 5. Chạm **ngón út** vào ngón cái **1 lần** để xoá lùi; **giữ** ngón út khoảng `0,65 giây` để xoá toàn bộ (clear).
-6. Nếu thao tác chưa "ăn", kéo thanh **Độ nhạy chạm** lên (giá trị lớn hơn = dễ kích hoạt hơn) hoặc thu thêm mẫu trong bảng **TRAINER k-NN**.
+6. Muốn nhập bằng bàn phím quét: bấm công tắc **Bàn phím quét** → chạm ngón để chọn **nhóm → ô → ký tự**; giữ **Áp út** để thêm dấu cách, giữ **Út** để quay lại một cấp. Văn bản đã dịch được giữ nguyên khi đổi chế độ.
+7. Không có webcam: bấm **Thử bằng chuột** hoặc mở `?demo=1`; dùng phím `1–4` và `Shift+3` / `Shift+4`.
+8. Nếu thao tác chưa "ăn", kéo thanh **Độ nhạy chạm** lên (giá trị lớn hơn = dễ kích hoạt hơn) hoặc lưu thêm mẫu trong mục **Hiệu chỉnh nhận diện → Luyện mẫu**.
 
 ---
 
@@ -313,9 +329,9 @@ morse-hand/
 
 | File | Vai trò chi tiết |
 | :--- | :--- |
-| `index.html` | Khai báo khung giao diện gồm 3 khối: **Hero** (tiêu đề/giới thiệu), **Workspace** (thẻ camera chứa `<video>` + `<canvas>` + huy hiệu cử chỉ, và thẻ *decoder* hiển thị bản dịch, mã đang nhập cùng các nút thao tác), **Guide** (3 thẻ hướng dẫn cử chỉ nhanh). Nạp 3 thư viện MediaPipe (`camera_utils`, `drawing_utils`, `hands`) từ CDN jsDelivr và `app.js` ở cuối `<body>`. |
+| `index.html` | Khai báo khung giao diện gồm: **Hero** (tiêu đề/giới thiệu + nút *? Hướng dẫn*), **Workspace** (thẻ camera chứa `<video>` + `<canvas>` + huy hiệu cử chỉ + bảng quét, và thẻ *decoder* hiển thị bản dịch, mã đang nhập, gợi ý, bàn phím quét cùng các nút thao tác), **Bảng mã Morse** (thu gọn/mở), **Guide** (4 thẻ cử chỉ nhanh) và `<dialog>` hướng dẫn 4 bước. Nạp 3 thư viện MediaPipe (`camera_utils`, `drawing_utils`, `hands`) từ CDN jsDelivr và `app.js` ở cuối `<body>`. |
 | `style.css` | Định nghĩa design tokens qua CSS variables (`--ink`, `--paper`, `--lime`, `--orange`...), hệ thống layout Grid/Flexbox, trạng thái chấm "live" đổi màu cam kèm vòng sáng khi camera bật, hiệu ứng gương cho video/canvas, và breakpoint responsive tại `720px`. |
-| `app.js` | "Bộ não" của ứng dụng, tổ chức thành các phần có comment toán học: **(0)** bảng `MORSE` + DOM + hằng số thời gian, **(1)** nhận diện chạm: `getAspect()`, `toUnits()`, `handBasis()`, `extractCanonical()`, `extractRelational()`, `extractFeatures()`, `euclideanDistance()`, `fingerRatios()`, `classifyWithKNN()`, `detectTouchTarget()` (k-NN + cổng hình học), `labelsReady()`, `addSample()`, `sampleVectors()`, **(2)** A\*: `levenshtein()`, mô hình unigram/bigram (`letterProbability()`, `prevChar()`, `charCost()`), `aStarMorseSearch()`, **(3)** máy trạng thái chạm & bộ đệm: `updateTouch()`, `beginTouch()`, `endTouch()`, `deleteLast()`, `clearAll()`, `render()`, `renderSuggestions()`, **(4)** MediaPipe/Canvas/Camera: `onResults()`, `startCamera()` (640×480), `__selfCheck()`, **(5)** gắn sự kiện + độ nhạy chạm + chế độ đặc trưng + Test xoay 5s + âm thanh. |
+| `app.js` | "Bộ não" của ứng dụng, tổ chức thành các phần có comment toán học: **(0)** bảng `MORSE` + DOM + hằng số thời gian, **(1)** nhận diện chạm: `getAspect()`, `toUnits()`, `handBasis()`, `extractCanonical()`, `extractRelational()`, `extractFeatures()`, `euclideanDistance()`, `fingerRatios()`, `classifyWithKNN()`, `detectTouchTarget()` (k-NN + cổng hình học), `labelsReady()`, `addSample()`, `sampleVectors()`, **(2)** A\*: `levenshtein()`, mô hình unigram/bigram (`letterProbability()`, `prevChar()`, `charCost()`), `aStarMorseSearch()`, **(3)** máy trạng thái chạm & bộ đệm: `updateTouch()`, `beginTouch()`, `endTouch()`, `deleteLast()`, `clearAll()`, `pushLetter()`, `render()`, `renderSuggestions()`, **(3B)** bộ định tuyến `handleFingerEvent()` và bàn phím quét: `scanNextState()`, `applyScanResult()`, `renderScan()`, `setInputMode()`, `checkScanIdle()`, `buildMorseChart()`, `renderMorseChart()`, **(4)** MediaPipe/Canvas/Camera: `onResults()`, `startCamera()` (640×480), `__selfCheck()`, **(5)** gắn sự kiện + độ nhạy chạm + kiểu nhận diện + luyện mẫu + kiểm tra xoay + âm thanh + hướng dẫn + demo. |
 
 ---
 
@@ -325,7 +341,7 @@ Các tính năng dưới đây **chưa có** trong phiên bản hiện tại và
 
 - [ ] ⏲️ **Tự động chốt chữ theo thời gian chờ (*auto-commit*)** — Tự động gọi `commitLetter()` sau một khoảng im lặng (ví dụ 1.5 giây không có tín hiệu mới), và tự thêm dấu cách sau khoảng chờ dài hơn, giúp nhập liệu rảnh tay hoàn toàn.
 - [ ] 🔊 **Âm thanh bíp Morse qua Web Audio API** — Phát tiếng *beep* ngắn cho dấu chấm và dài cho dấu gạch bằng `AudioContext` + `OscillatorNode`, kèm nút bật/tắt âm lượng.
-- [ ] 📖 **Bảng tra cứu ký tự Morse (*cheat sheet*)** — Hiển thị bảng tham chiếu đầy đủ A–Z, 0–9 ngay trên giao diện (dạng lưới hoặc modal) để người dùng mới tra cứu nhanh mà không cần rời trang.
+- [x] 📖 **Bảng tra cứu ký tự Morse (*cheat sheet*)** — Bảng A–Z, 0–9 và dấu câu ngay trên giao diện, sáng ô theo tiền tố đang gõ để tra cứu nhanh mà không cần rời trang.
 - [ ] 🧪 **Đánh giá mô hình k-NN** — hiển thị ma trận nhầm lẫn (*confusion matrix*) và độ chính xác trên tập kiểm thử tách riêng, phục vụ phần thực nghiệm của báo cáo.
 - [x] 🤟 **4 ngón chức năng chạm ngón cái** — Trỏ = chấm, giữa = gạch, áp út = chốt từ (chạm) / dấu cách (giữ), út = xoá (chạm) / clear (giữ). Thao tác hoàn toàn bằng tay, không cần nhấn nút.
 - [ ] 👐 **Hỗ trợ nhận diện hai tay (*multi-hand tracking*)** — Tăng `maxNumHands` lên 2 và phân biệt tay trái/phải để gán chức năng riêng cho từng tay.

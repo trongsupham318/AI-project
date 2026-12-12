@@ -12,9 +12,12 @@
   <body>
     <main class="app-shell">
       <section class="hero">
-        <p class="eyebrow">WEBCAM · HAND TRACKING · k-NN · A*</p>
+        <div class="hero-top">
+          <p class="eyebrow">WEBCAM · ĐIỀU KHIỂN BẰNG CỬ CHỈ · MORSE</p>
+          <button id="guideButton" class="guide-button" type="button">? Hướng dẫn</button>
+        </div>
         <h1>Chạm tay, viết <em>Morse.</em></h1>
-        <p class="intro">Chỉ cần <em>chạm ngón cái</em> vào từng ngón tay: trỏ là dấu chấm, giữa là dấu gạch, áp út (chạm = chốt từ, giữ = dấu cách), út (chạm = xoá, giữ = clear). Cử chỉ được phân loại bằng <em>k-NN</em> (rel12 / canon42 / canon63, k ≤ 5, cần ≥ 3 mẫu mỗi nhãn) có kiểm tra hình học, chuỗi tín hiệu được gợi ý &amp; tự sửa lỗi bằng <em>A*</em> có trọng số tần suất chữ trên cây nhị phân Morse.</p>
+        <p class="intro">Chỉ cần <em>chạm ngón cái</em> vào từng ngón tay: trỏ là dấu chấm, giữa là dấu gạch, áp út (chạm = chốt từ, giữ = dấu cách), út (chạm = xoá, giữ = xoá tất cả). Cử chỉ được nhận diện ngay trên trình duyệt, có kiểm tra hình học và gợi ý ký tự theo tần suất tiếng Việt. Không có webcam? Chuyển sang <em>bàn phím quét</em> hoặc bấm “Thử bằng chuột”.</p>
       </section>
 
       <section class="workspace">
@@ -22,7 +25,7 @@
           <div class="camera-head">
             <span class="live-dot"></span>
             <span id="cameraStatus">Camera chưa bật</span>
-            <span id="modeBadge" class="mode-badge">Heuristic</span>
+            <span id="modeBadge" class="mode-badge">Nhận diện cơ bản</span>
           </div>
           <div class="camera-stage">
             <video id="inputVideo" playsinline></video>
@@ -55,7 +58,7 @@
             <div class="finger-item" data-finger="pinky" role="listitem">
               <span class="finger-glyph">⌫</span>
               <span class="finger-name">Út</span>
-              <span class="finger-action">chạm: xoá<br />giữ: clear</span>
+              <span class="finger-action">chạm: xoá<br />giữ: xoá tất cả</span>
             </div>
           </div>
           <div class="hold-track"><span id="holdFill" class="hold-fill"></span></div>
@@ -77,8 +80,8 @@
 
           <!-- Gợi ý Top 3 ký tự gần nhất từ thuật toán A* -->
           <div class="suggest-row">
-            <span class="suggest-label">A* gợi ý</span>
-            <div id="suggestions" class="suggestions" role="group" aria-label="Gợi ý ký tự từ A*">
+            <span class="suggest-label">Gợi ý ký tự</span>
+            <div id="suggestions" class="suggestions" role="group" aria-label="Gợi ý ký tự">
               <span class="suggest-empty">Nhập tín hiệu để gợi ý</span>
             </div>
           </div>
@@ -105,53 +108,53 @@
 
           <!-- Hiệu chỉnh nhận diện: thu gọn để không kéo dài cột phải -->
           <details class="advanced">
-            <summary>Hiệu chỉnh nhận diện <span>Trainer · đặc trưng · độ nhạy</span></summary>
+            <summary>Hiệu chỉnh nhận diện <span>Luyện mẫu · nhận diện · độ nhạy</span></summary>
 
-            <!-- Bộ huấn luyện k-NN trực tiếp -->
+            <!-- Bộ luyện mẫu trực tiếp -->
             <div class="trainer">
-              <div class="trainer-head"><span>TRAINER k-NN</span><span id="trainerMode" class="mode-pill">Heuristic</span></div>
+              <div class="trainer-head"><span>LUYỆN MẪU</span><span id="trainerMode" class="mode-pill">Nhận diện cơ bản</span></div>
               <div class="trainer-actions">
-                <button class="sample-button" data-label="index" type="button">+ Trỏ <b>0</b></button>
-                <button class="sample-button" data-label="middle" type="button">+ Giữa <b>0</b></button>
-                <button class="sample-button" data-label="ring" type="button">+ Áp út <b>0</b></button>
-                <button class="sample-button" data-label="pinky" type="button">+ Út <b>0</b></button>
-                <button class="sample-button" data-label="neutral" type="button">+ Chờ <b>0</b></button>
+                <button class="sample-button" data-label="index" type="button">Lưu mẫu: Trỏ <b>0/3</b></button>
+                <button class="sample-button" data-label="middle" type="button">Lưu mẫu: Giữa <b>0/3</b></button>
+                <button class="sample-button" data-label="ring" type="button">Lưu mẫu: Áp út <b>0/3</b></button>
+                <button class="sample-button" data-label="pinky" type="button">Lưu mẫu: Út <b>0/3</b></button>
+                <button class="sample-button" data-label="neutral" type="button">Lưu mẫu: Chờ <b>0/3</b></button>
               </div>
               <div class="trainer-counts">
                 <button id="clearSamples" class="text-button" type="button">Xóa mẫu</button>
               </div>
-              <p id="trainerStatus" class="trainer-status">Giữ tư thế chạm ngón cái trong khung hình rồi bấm nút để lưu mẫu. Cần ≥ 3 mẫu cho MỖI nhãn (5 nhãn) để bật k-NN.</p>
+              <p id="trainerStatus" class="trainer-status">Giữ tư thế chạm ngón cái trong khung hình rồi bấm “Lưu mẫu”. Cần ít nhất 3 mẫu cho mỗi cử chỉ.</p>
             </div>
 
-            <!-- Chế độ đặc trưng dùng cho k-NN -->
+            <!-- Kiểu nhận diện dùng để so khớp mẫu -->
             <div class="feature-settings">
               <label class="setting" for="featureMode">
-                <span>Đặc trưng k-NN</span>
+                <span>Kiểu nhận diện</span>
                 <select id="featureMode">
-                  <option value="rel12">rel12 · 12 chiều quan hệ</option>
-                  <option value="canon42">canon42 · 42 chiều</option>
-                  <option value="canon63">canon63 · 63 chiều (z)</option>
+                  <option value="rel12">Ổn định khi xoay tay (khuyên dùng)</option>
+                  <option value="canon42">Hình dạng bàn tay (2D)</option>
+                  <option value="canon63">Hình dạng bàn tay (3D)</option>
                 </select>
               </label>
               <label class="setting check-setting" for="useDepth">
                 <input id="useDepth" type="checkbox" checked />
-                <span>Dùng z</span>
+                <span>Dùng độ sâu (3D)</span>
               </label>
             </div>
             <div id="debugLine" class="debug-line">—</div>
 
-            <!-- Test xoay 5s: so sánh 3 chế độ đặc trưng bằng số -->
+            <!-- Kiểm tra xoay 5 giây: so sánh 3 kiểu nhận diện bằng số -->
             <div class="rotate-test">
-              <span class="rotate-label">Test xoay</span>
+              <span class="rotate-label">Kiểm tra khi xoay tay</span>
               <select id="rotateExpected">
                 <option value="index">Trỏ</option>
                 <option value="middle">Giữa</option>
                 <option value="ring">Áp út</option>
                 <option value="pinky">Út</option>
               </select>
-              <button id="rotateTest" class="chip-button" type="button">Test xoay 5s</button>
+              <button id="rotateTest" class="chip-button" type="button">Kiểm tra 5 giây</button>
             </div>
-            <p id="rotateResult" class="trainer-status">Chọn ngón rồi chạy test để so 3 chế độ đặc trưng.</p>
+            <p id="rotateResult" class="trainer-status">Chọn ngón rồi chạy kiểm tra để so 3 kiểu nhận diện.</p>
 
             <div class="settings">
               <label class="setting" for="pinchGate">
@@ -162,7 +165,7 @@
             </div>
           </details>
 
-          <p class="tip">Mẹo: ngón trỏ và ngón giữa kích hoạt ngay khi chạm, nên hãy nhấc ngón ra khỏi ngón cái giữa hai tín hiệu. Với ngón áp út: <b>chạm rồi nhấc</b> = chốt từ, <b>chạm và giữ</b> khoảng 0,45 giây = dấu cách. Ngón út: chạm = xoá, giữ khoảng 0,65 giây = clear.</p>
+          <p class="tip">Mẹo: ngón trỏ và ngón giữa kích hoạt ngay khi chạm, nên hãy nhấc ngón ra khỏi ngón cái giữa hai tín hiệu. Với ngón áp út: <b>chạm rồi nhấc</b> = chốt từ, <b>chạm và giữ</b> khoảng 0,45 giây = dấu cách. Ngón út: chạm = xoá, giữ khoảng 0,65 giây = xoá tất cả.</p>
         </aside>
       </section>
 
@@ -179,8 +182,34 @@
         <div><strong>●</strong><span>Trỏ chạm ngón cái</span><b>Dấu chấm</b></div>
         <div><strong>━</strong><span>Giữa chạm ngón cái</span><b>Dấu gạch</b></div>
         <div><strong>↵</strong><span>Áp út chạm / giữ</span><b>Chốt từ / Dấu cách</b></div>
-        <div><strong>⌫</strong><span>Út chạm / giữ</span><b>Xoá / Clear</b></div>
+        <div><strong>⌫</strong><span>Út chạm / giữ</span><b>Xoá / Xoá tất cả</b></div>
       </section>
+
+      <dialog id="guideDialog" class="guide-dialog" aria-labelledby="guideTitle">
+        <div class="guide-dialog-head">
+          <h2 id="guideTitle">Hướng dẫn nhanh</h2>
+          <button id="guideClose" class="text-button" type="button">Đóng</button>
+        </div>
+        <div class="guide-dialog-body">
+          <section>
+            <h3>1. Bật camera</h3>
+            <p>Bấm <b>Bật camera</b> và cho phép trình duyệt dùng webcam. Đưa một bàn tay vào khung hình, lòng bàn tay hướng về camera. Nếu chưa thấy tay, hãy tăng <b>Độ nhạy chạm</b> trong mục Hiệu chỉnh nhận diện.</p>
+          </section>
+          <section>
+            <h3>2. Chế độ Morse</h3>
+            <p>Chạm ngón cái lần lượt với 4 ngón: <b>Trỏ</b> = dấu chấm, <b>Giữa</b> = dấu gạch, <b>Áp út</b> (chạm = chốt từ, giữ = dấu cách), <b>Út</b> (chạm = xoá, giữ = xoá tất cả). Nhấc ngón ra giữa hai tín hiệu để không bị lặp.</p>
+          </section>
+          <section>
+            <h3>3. Chế độ Bàn phím quét</h3>
+            <p>Chạm lần lượt để chọn <b>nhóm → ô → ký tự</b>. Giữ <b>Áp út</b> để thêm dấu cách; giữ <b>Út</b> để quay lại một cấp (ở cấp 1 thì xoá một ký tự). Bảng tự về cấp 1 sau 8 giây không thao tác.</p>
+          </section>
+          <section>
+            <h3>4. Không có webcam?</h3>
+            <p>Bấm <b>Thử bằng chuột</b> hoặc mở trang với <b>?demo=1</b>: phím <b>1–4</b> tương ứng 4 ngón, <b>Shift+3</b> / <b>Shift+4</b> mô phỏng giữ Áp út / Út. Ở chế độ quét, bấm chuột vào ô cũng là một lần chạm ngón.</p>
+          </section>
+          <p class="guide-note">Mẹo: bảng mã Morse bên dưới sáng ô theo tiền tố đang gõ, giúp bạn tra nhanh ký tự cần nhập.</p>
+        </div>
+      </dialog>
     </main>
     <script src="app.js"></script>
   </body>

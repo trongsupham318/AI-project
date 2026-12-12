@@ -72,6 +72,9 @@ const demoButton = document.querySelector('#demoButton');
 const demoOverlayEl = document.querySelector('#demoOverlay');
 const morseChartEl = document.querySelector('#morseChart');
 const morseChartDetailsEl = document.querySelector('#morseChartDetails');
+const guideDialog = document.querySelector('#guideDialog');
+const guideButton = document.querySelector('#guideButton');
+const guideClose = document.querySelector('#guideClose');
 
 /* --- Trạng thái toàn cục -------------------------------------------------- */
 let code = '';               // chuỗi Morse đang nhập dở (ví dụ ".-.")
@@ -151,6 +154,11 @@ const LEGACY_KEY = 'morseHand.knnSamples.v2';        // dữ liệu vector cũ (
 const MODE_KEY = 'morseHand.featureMode.v1';
 const DEPTH_KEY = 'morseHand.useDepth.v1';
 const FEATURE_MODES = ['rel12', 'canon42', 'canon63'];
+const FEATURE_MODE_NAMES = {
+  rel12: 'Ổn định khi xoay tay',
+  canon42: 'Hình dạng bàn tay (2D)',
+  canon63: 'Hình dạng bàn tay (3D)'
+};
 const GATE_KEY = 'morseHand.pinchGate.v1';
 const SOUND_KEY = 'morseHand.sound.v1';
 const MAX_PER_LABEL = 120;  // giới hạn mẫu mỗi nhãn để localStorage không phình
@@ -426,13 +434,13 @@ function addSample(label) {
   const aspect = getAspect();
   const vector = extractFeatures(currentLandmarks, currentHand, featureMode, aspect, useDepth);
   if (!vector) {
-    trainerStatusEl.textContent = '⚠️ Không trích xuất được đặc trưng, thử lại.';
+    trainerStatusEl.textContent = '⚠️ Không đọc được tư thế tay, thử lại.';
     return;
   }
 
   const samples = loadSamples();
   if (samples.filter((s) => s.label === label).length >= MAX_PER_LABEL) {
-    trainerStatusEl.textContent = `Đã đạt giới hạn ${MAX_PER_LABEL} mẫu cho nhãn "${label}".`;
+    trainerStatusEl.textContent = `Đã đạt giới hạn ${MAX_PER_LABEL} mẫu cho "${LABEL_NAMES[label]}".`;
     return;
   }
 
@@ -452,12 +460,12 @@ function addSample(label) {
   const mode = currentMode(samples);
   if (mode === 'knn') {
     trainerStatusEl.textContent =
-      `Đã lưu mẫu "${label}". Tổng ${samples.length} mẫu → k-NN (k=${effectiveK(samples)}, ${featureMode}) đang hoạt động.`;
+      `Đã lưu mẫu "${LABEL_NAMES[label]}". Đã đủ mẫu — máy dùng cách nhận diện đã hiệu chỉnh.`;
   } else {
     const missing = missingLabels(samples);
     trainerStatusEl.textContent =
-      `Đã lưu mẫu "${label}". Tổng ${samples.length} mẫu → cần ≥ ${MIN_PER_LABEL} mẫu/nhãn` +
-      (missing ? `; còn thiếu: ${missing}.` : '.');
+      `Đã lưu mẫu "${LABEL_NAMES[label]}". Cần ít nhất ${MIN_PER_LABEL} mẫu cho mỗi cử chỉ` +
+      (missing ? ` — còn thiếu: ${missing}.` : '.');
   }
 }
 
@@ -977,14 +985,14 @@ function renderSuggestions() {
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'suggest-chip' + (index === 0 ? ' is-best' : '');
-    chip.title = `Mã ${item.code} · d=${item.distance} · cost=${item.cost.toFixed(2)} · score=${item.score.toFixed(2)} · f=${item.f}`;
+    chip.title = `Mã ${item.code} · độ lệch ${item.distance}`;
     chip.innerHTML =
       `<b>${item.char}</b>` +
       `<span class="chip-code">${item.code}</span>` +
-      `<span class="chip-cost">d=${item.distance}</span>`;
+      `<span class="chip-cost">lệch ${item.distance}</span>`;
     chip.addEventListener('click', () => {
       pushLetter(item.char);
-      hint.textContent = `A* → ${item.char} (${item.code})`;
+      hint.textContent = `Đã thêm ${item.char} (${item.code})`;
       code = '';
       render();
     });
@@ -992,20 +1000,20 @@ function renderSuggestions() {
   });
 }
 
-/** Cập nhật nhãn chế độ (k-NN / Heuristic) ở tiêu đề camera & trainer. */
+/** Cập nhật nhãn cách nhận diện ở tiêu đề camera & khu vực luyện mẫu. */
 function renderModeBadges() {
   const samples = loadSamples();
   const mode = currentMode(samples);
-  const label = mode === 'knn' ? `k-NN · k=${effectiveK(samples)}` : 'Heuristic';
+  const label = mode === 'knn' ? 'Nhận diện đã hiệu chỉnh' : 'Nhận diện cơ bản';
   modeBadge.textContent = label;
   modeBadge.classList.toggle('is-knn', mode === 'knn');
-  trainerModeEl.textContent = mode === 'knn' ? 'k-NN' : 'Heuristic';
+  trainerModeEl.textContent = label;
   trainerModeEl.classList.toggle('is-knn', mode === 'knn');
 
   const counts = sampleCounts(samples);
   document.querySelectorAll('.sample-button').forEach((btn) => {
     const b = btn.querySelector('b');
-    if (b) b.textContent = counts[btn.dataset.label] ?? 0;
+    if (b) b.textContent = `${counts[btn.dataset.label] ?? 0}/${MIN_PER_LABEL}`;
   });
 }
 
@@ -1090,8 +1098,8 @@ function commitLetter() {
     const best = aStarMorseSearch(code, 1)[0];
     if (best) {
       char = best.char;
-      hint.textContent = `A* sửa lỗi: ${code} → ${best.code} = ${char}`;
-      flashAction(`↵ A* ${char}`, 'ring');
+      hint.textContent = `Đã sửa: ${code} → ${best.code} = ${char}`;
+      flashAction(`↵ sửa thành ${char}`, 'ring');
     } else {
       char = '\uFFFD';
       hint.textContent = 'Mã chưa hợp lệ';
@@ -1137,7 +1145,7 @@ function clearAll() {
   code = '';
   text = '';
   hint.textContent = 'Đã xóa tất cả';
-  flashAction('🗑 clear — bắt đầu lại', 'clear');
+  flashAction('🗑 xoá tất cả — bắt đầu lại', 'clear');
   beep(320, 0.16, 0.12);
   render();
 }
@@ -1402,7 +1410,7 @@ function updateFingerHud() {
     index: 'dấu chấm',
     middle: 'dấu gạch',
     ring: 'chạm: chốt từ<br>giữ: dấu cách',
-    pinky: 'chạm: xoá<br>giữ: clear'
+    pinky: 'chạm: xoá<br>giữ: xoá tất cả'
   };
   const scanActions = {
     index: 'chạm: chọn nhóm / ô / chữ',
@@ -1496,7 +1504,7 @@ function beginTouch(finger, now) {
   } else if (finger === 'ring') {
     flashAction('↵ giữ để thêm dấu cách…', 'ring');
   } else {
-    flashAction('⌫ giữ để clear…', 'pinky');
+    flashAction('⌫ giữ để xoá tất cả…', 'pinky');
   }
 }
 
@@ -1565,18 +1573,18 @@ function updateTouch(landmarks, now) {
         index: 'Trỏ chạm cái · dấu chấm',
         middle: 'Giữa chạm cái · dấu gạch',
         ring: touch.holdFired ? 'Áp út giữ · dấu cách' : 'Áp út chạm cái · chốt từ',
-        pinky: touch.holdFired ? 'Út giữ · đã clear' : 'Út chạm cái · xoá',
+        pinky: touch.holdFired ? 'Út giữ · đã xoá tất cả' : 'Út chạm cái · xoá',
         neutral: 'Sẵn sàng · chạm ngón cái'
       };
   let label = names[det.label] || 'Sẵn sàng';
   label += det.source === 'knn'
-    ? ` · k-NN ${(det.confidence * 100).toFixed(0)}%`
-    : ' · Heuristic';
+    ? ` · đã hiệu chỉnh ${(det.confidence * 100).toFixed(0)}%`
+    : ' · nhận diện cơ bản';
   if (badge.textContent !== label) badge.textContent = label;
 
   // --- Dòng debug: chế độ đặc trưng, tay, nhãn, confidence, khoảng cách gần nhất
   if (debugLineEl) {
-    const src = det.source === 'knn' ? `k-NN ${(det.confidence * 100).toFixed(0)}%` : 'Heuristic';
+    const src = det.source === 'knn' ? `đã hiệu chỉnh ${(det.confidence * 100).toFixed(0)}%` : 'nhận diện cơ bản';
     const near = det.nearest != null ? ` · d=${det.nearest.toFixed(3)}` : '';
     const debug = `${featureMode}${useDepth ? '+z' : ''} · tay ${currentHand || '?'} · ${det.label} · ${src}${near}`;
     if (debugLineEl.textContent !== debug) debugLineEl.textContent = debug;
@@ -1865,7 +1873,7 @@ document.querySelector('#clearSamples').addEventListener('click', () => {
   saveSamples([]);
   renderTrainer();
   trainerStatusEl.textContent =
-    `Đã xóa toàn bộ mẫu — quay về chế độ Heuristic (cần ≥ ${MIN_PER_LABEL} mẫu/nhãn để bật k-NN).`;
+    `Đã xoá toàn bộ mẫu — quay về cách nhận diện cơ bản (cần ít nhất ${MIN_PER_LABEL} mẫu cho mỗi cử chỉ để dùng cách đã hiệu chỉnh).`;
 });
 
 // --- Độ nhạy chạm ----------------------------------------------------------
@@ -1899,7 +1907,7 @@ function startRotateTest() {
   }
   rotateTest = { expected, until: performance.now() + 5000, frames: 0, hits: 0, confSum: 0 };
   rotateResultEl.textContent =
-    `Đang đo 5s cho "${LABEL_NAMES[expected]}" — giữ tư thế chạm và xoay cổ tay…`;
+    `Đang kiểm tra 5 giây cho "${LABEL_NAMES[expected]}" — giữ tư thế chạm và xoay cổ tay…`;
   rotateTestBtn.disabled = true;
 }
 
@@ -1915,9 +1923,9 @@ function sampleRotateTest(det) {
     const pct = rotateTest.frames ? (rotateTest.hits / rotateTest.frames) * 100 : 0;
     const avg = rotateTest.hits ? rotateTest.confSum / rotateTest.hits : 0;
     rotateResultEl.textContent =
-      `Kết quả ${featureMode}${useDepth ? '+z' : ''}: ${pct.toFixed(0)}% khung khớp ` +
+      `Kết quả "${FEATURE_MODE_NAMES[featureMode] || featureMode}": ${pct.toFixed(0)}% khung khớp ` +
       `"${LABEL_NAMES[rotateTest.expected]}" (${rotateTest.hits}/${rotateTest.frames}), ` +
-      `confidence TB ${(avg * 100).toFixed(0)}%.`;
+      `độ khớp TB ${(avg * 100).toFixed(0)}%.`;
     rotateTest = null;
     rotateTestBtn.disabled = false;
   }
@@ -1933,11 +1941,11 @@ function renderTrainer() {
     const missing = missingLabels(samples);
     if (!samples.length && legacyV2Count) {
       trainerStatusEl.textContent =
-        `Có ${legacyV2Count} mẫu v2 cũ (vector 42 chiều) không dùng được với v3 — hãy thu lại mẫu (≥ ${MIN_PER_LABEL} mẫu/nhãn).`;
+        `Có ${legacyV2Count} mẫu cũ không dùng được — hãy lưu lại mẫu (ít nhất ${MIN_PER_LABEL} mẫu cho mỗi cử chỉ).`;
     } else {
       trainerStatusEl.textContent = samples.length
-        ? `Đã có ${samples.length} mẫu nhưng chưa đủ ${MIN_PER_LABEL} mẫu/nhãn — còn thiếu: ${missing || '—'}.`
-        : `Chưa có mẫu nào. Giữ tư thế chạm ngón cái rồi bấm "+ Mẫu" để lưu — cần ≥ ${MIN_PER_LABEL} mẫu cho MỖI nhãn (5 nhãn) để bật k-NN.`;
+        ? `Đã có ${samples.length} mẫu nhưng chưa đủ — còn thiếu: ${missing || '—'}. Cần ít nhất ${MIN_PER_LABEL} mẫu cho mỗi cử chỉ.`
+        : `Chưa có mẫu nào. Giữ tư thế chạm ngón cái rồi bấm “Lưu mẫu” — cần ít nhất ${MIN_PER_LABEL} mẫu cho mỗi cử chỉ.`;
     }
   }
 }
@@ -1999,6 +2007,21 @@ document.addEventListener('keydown', (event) => {
   }
   pressFinger(finger);
 });
+
+/* --- Hướng dẫn nhanh ------------------------------------------------------ */
+if (guideButton && guideDialog) {
+  guideButton.addEventListener('click', () => {
+    if (typeof guideDialog.showModal === 'function') guideDialog.showModal();
+    else guideDialog.setAttribute('open', '');
+  });
+  guideClose?.addEventListener('click', () => {
+    if (typeof guideDialog.close === 'function') guideDialog.close();
+    else guideDialog.removeAttribute('open');
+  });
+  guideDialog.addEventListener('click', (event) => {
+    if (event.target === guideDialog && typeof guideDialog.close === 'function') guideDialog.close();
+  });
+}
 
 // --- Khởi tạo -------------------------------------------------------------
 buildMorseChart();

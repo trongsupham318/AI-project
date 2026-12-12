@@ -10,6 +10,10 @@ h1 { margin:11px 0 12px; font-size:clamp(44px,7vw,78px); line-height:.98; letter
 h1 em { color:var(--orange); font-style:normal; }
 .intro { max-width:580px; margin:0; color:var(--muted); font-size:16px; line-height:1.7; }
 .intro em { color:var(--ink); font-style:normal; font-weight:700; background:linear-gradient(transparent 62%, var(--lime) 62%); }
+.hero-top { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+.hero-top .eyebrow { margin:0; }
+.guide-button { flex:none; padding:7px 12px; border:1px solid var(--line); border-radius:999px; background:#eeeae0; color:var(--ink); font:500 11px "DM Mono",monospace; letter-spacing:.02em; transition:border-color .15s, background .15s; }
+.guide-button:hover { border-color:var(--ink); background:#fbfaf5; }
 .workspace { display:grid; grid-template-columns:1.25fr .75fr; gap:18px; align-items:start; }
 .camera-card,.decoder-card { border:1px solid var(--line); border-radius:20px; background:#fbfaf5; overflow:hidden; }
 .camera-head { height:48px; display:flex; align-items:center; gap:9px; padding:0 17px; font-size:13px; font-weight:600; border-bottom:1px solid var(--line); }
@@ -162,9 +166,9 @@ button { cursor:pointer; border:0; font:600 13px Manrope, sans-serif; }.primary-
 
 /* --- Hiệu chỉnh nhận diện: gom trainer/cài đặt vào khối thu gọn ---------- */
 .advanced { margin-top:14px; border-top:1px solid var(--line); }
-.advanced summary { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:12px 0 0; color:var(--muted); font:500 10px "DM Mono",monospace; letter-spacing:.1em; text-transform:uppercase; cursor:pointer; list-style:none; }
+.advanced summary { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:12px 0 0; color:var(--muted); font:500 9.5px "DM Mono",monospace; letter-spacing:.08em; text-transform:uppercase; cursor:pointer; list-style:none; }
 .advanced summary::-webkit-details-marker { display:none; }
-.advanced summary span { color:var(--muted); font:400 9px "DM Mono",monospace; letter-spacing:0; text-transform:none; opacity:.75; }
+.advanced summary span { color:var(--muted); font:400 8.5px "DM Mono",monospace; letter-spacing:0; text-transform:none; opacity:.75; white-space:nowrap; }
 .advanced summary::after { content:'⌄'; color:var(--ink); font-size:14px; transition:transform .15s; }
 .advanced[open] summary::after { transform:rotate(180deg); }
 .advanced .trainer { margin-top:12px; padding-top:0; border-top:0; }
@@ -176,3 +180,21 @@ button { cursor:pointer; border:0; font:600 13px Manrope, sans-serif; }.primary-
 .demo-overlay strong { font-size:16px; color:var(--lime); }
 .demo-overlay span { max-width:320px; color:#d7d5cc; font-size:12px; line-height:1.6; }
 .is-demo .camera-stage { background:#111813; }
+
+/* --- Hướng dẫn nhanh (dialog) --------------------------------------------- */
+.guide-dialog { width:min(560px, calc(100vw - 32px)); max-height:min(82vh, 720px); padding:0; border:1px solid var(--line); border-radius:16px; background:var(--paper); color:var(--ink); box-shadow:0 24px 80px #17201c33; }
+.guide-dialog::backdrop { background:#17201c66; }
+.guide-dialog-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:17px 20px; border-bottom:1px solid var(--line); }
+.guide-dialog-head h2 { margin:0; font-size:18px; letter-spacing:-.02em; }
+.guide-dialog-body { display:flex; flex-direction:column; gap:14px; max-height:calc(82vh - 60px); padding:16px 20px 20px; overflow:auto; }
+.guide-dialog-body section { padding-bottom:12px; border-bottom:1px solid var(--line); }
+.guide-dialog-body section:last-of-type { border-bottom:0; padding-bottom:0; }
+.guide-dialog-body h3 { margin:0 0 5px; font-size:13px; }
+.guide-dialog-body p { margin:0; color:var(--muted); font-size:12.5px; line-height:1.65; }
+.guide-dialog-body p b { color:var(--ink); }
+.guide-note { padding:10px 12px; border-radius:9px; background:var(--lime); color:#33402f !important; font-size:11.5px !important; }
+@media (max-width:720px) {
+  .hero-top { align-items:flex-start; flex-direction:column; gap:10px; }
+  .guide-button { align-self:flex-end; }
+  .guide-dialog-body { padding:14px 16px 16px; }
+}
