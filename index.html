@@ -103,59 +103,64 @@
             <button id="backspaceButton">Xóa / lùi</button>
           </div>
 
-          <!-- Bộ huấn luyện k-NN trực tiếp -->
-          <div class="trainer">
-            <div class="trainer-head"><span>TRAINER k-NN</span><span id="trainerMode" class="mode-pill">Heuristic</span></div>
-            <div class="trainer-actions">
-              <button class="sample-button" data-label="index" type="button">+ Trỏ <b>0</b></button>
-              <button class="sample-button" data-label="middle" type="button">+ Giữa <b>0</b></button>
-              <button class="sample-button" data-label="ring" type="button">+ Áp út <b>0</b></button>
-              <button class="sample-button" data-label="pinky" type="button">+ Út <b>0</b></button>
-              <button class="sample-button" data-label="neutral" type="button">+ Chờ <b>0</b></button>
-            </div>
-            <div class="trainer-counts">
-              <button id="clearSamples" class="text-button" type="button">Xóa mẫu</button>
-            </div>
-            <p id="trainerStatus" class="trainer-status">Giữ tư thế chạm ngón cái trong khung hình rồi bấm nút để lưu mẫu. Cần ≥ 3 mẫu cho MỖI nhãn (5 nhãn) để bật k-NN.</p>
-          </div>
+          <!-- Hiệu chỉnh nhận diện: thu gọn để không kéo dài cột phải -->
+          <details class="advanced">
+            <summary>Hiệu chỉnh nhận diện <span>Trainer · đặc trưng · độ nhạy</span></summary>
 
-          <!-- Chế độ đặc trưng dùng cho k-NN -->
-          <div class="feature-settings">
-            <label class="setting" for="featureMode">
-              <span>Đặc trưng k-NN</span>
-              <select id="featureMode">
-                <option value="rel12">rel12 · 12 chiều quan hệ</option>
-                <option value="canon42">canon42 · 42 chiều</option>
-                <option value="canon63">canon63 · 63 chiều (z)</option>
+            <!-- Bộ huấn luyện k-NN trực tiếp -->
+            <div class="trainer">
+              <div class="trainer-head"><span>TRAINER k-NN</span><span id="trainerMode" class="mode-pill">Heuristic</span></div>
+              <div class="trainer-actions">
+                <button class="sample-button" data-label="index" type="button">+ Trỏ <b>0</b></button>
+                <button class="sample-button" data-label="middle" type="button">+ Giữa <b>0</b></button>
+                <button class="sample-button" data-label="ring" type="button">+ Áp út <b>0</b></button>
+                <button class="sample-button" data-label="pinky" type="button">+ Út <b>0</b></button>
+                <button class="sample-button" data-label="neutral" type="button">+ Chờ <b>0</b></button>
+              </div>
+              <div class="trainer-counts">
+                <button id="clearSamples" class="text-button" type="button">Xóa mẫu</button>
+              </div>
+              <p id="trainerStatus" class="trainer-status">Giữ tư thế chạm ngón cái trong khung hình rồi bấm nút để lưu mẫu. Cần ≥ 3 mẫu cho MỖI nhãn (5 nhãn) để bật k-NN.</p>
+            </div>
+
+            <!-- Chế độ đặc trưng dùng cho k-NN -->
+            <div class="feature-settings">
+              <label class="setting" for="featureMode">
+                <span>Đặc trưng k-NN</span>
+                <select id="featureMode">
+                  <option value="rel12">rel12 · 12 chiều quan hệ</option>
+                  <option value="canon42">canon42 · 42 chiều</option>
+                  <option value="canon63">canon63 · 63 chiều (z)</option>
+                </select>
+              </label>
+              <label class="setting check-setting" for="useDepth">
+                <input id="useDepth" type="checkbox" checked />
+                <span>Dùng z</span>
+              </label>
+            </div>
+            <div id="debugLine" class="debug-line">—</div>
+
+            <!-- Test xoay 5s: so sánh 3 chế độ đặc trưng bằng số -->
+            <div class="rotate-test">
+              <span class="rotate-label">Test xoay</span>
+              <select id="rotateExpected">
+                <option value="index">Trỏ</option>
+                <option value="middle">Giữa</option>
+                <option value="ring">Áp út</option>
+                <option value="pinky">Út</option>
               </select>
-            </label>
-            <label class="setting check-setting" for="useDepth">
-              <input id="useDepth" type="checkbox" checked />
-              <span>Dùng z</span>
-            </label>
-          </div>
-          <div id="debugLine" class="debug-line">—</div>
+              <button id="rotateTest" class="chip-button" type="button">Test xoay 5s</button>
+            </div>
+            <p id="rotateResult" class="trainer-status">Chọn ngón rồi chạy test để so 3 chế độ đặc trưng.</p>
 
-          <!-- Test xoay 5s: so sánh 3 chế độ đặc trưng bằng số -->
-          <div class="rotate-test">
-            <span class="rotate-label">Test xoay</span>
-            <select id="rotateExpected">
-              <option value="index">Trỏ</option>
-              <option value="middle">Giữa</option>
-              <option value="ring">Áp út</option>
-              <option value="pinky">Út</option>
-            </select>
-            <button id="rotateTest" class="chip-button" type="button">Test xoay 5s</button>
-          </div>
-          <p id="rotateResult" class="trainer-status">Chọn ngón rồi chạy test để so 3 chế độ đặc trưng.</p>
-
-          <div class="settings">
-            <label class="setting" for="pinchGate">
-              <span>Độ nhạy chạm <b id="pinchGateValue">0.34</b></span>
-              <input id="pinchGate" type="range" min="0.16" max="0.60" step="0.01" value="0.34" />
-            </label>
-            <button id="soundToggle" class="chip-button" type="button" aria-pressed="true">🔊 Âm thanh</button>
-          </div>
+            <div class="settings">
+              <label class="setting" for="pinchGate">
+                <span>Độ nhạy chạm <b id="pinchGateValue">0.34</b></span>
+                <input id="pinchGate" type="range" min="0.16" max="0.60" step="0.01" value="0.34" />
+              </label>
+              <button id="soundToggle" class="chip-button" type="button" aria-pressed="true">🔊 Âm thanh</button>
+            </div>
+          </details>
 
           <p class="tip">Mẹo: ngón trỏ và ngón giữa kích hoạt ngay khi chạm, nên hãy nhấc ngón ra khỏi ngón cái giữa hai tín hiệu. Với ngón áp út: <b>chạm rồi nhấc</b> = chốt từ, <b>chạm và giữ</b> khoảng 0,45 giây = dấu cách. Ngón út: chạm = xoá, giữ khoảng 0,65 giây = clear.</p>
         </aside>
