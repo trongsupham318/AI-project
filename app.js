@@ -125,12 +125,17 @@ function getAspect() {
   return (video.videoWidth || CANVAS_W) / (video.videoHeight || CANVAS_H) || 1;
 }
 
+/** Chuẩn hoá 1 landmark: chấp nhận cả object {x,y,z} và mảng [x,y,z] (mẫu lưu). */
+function lmXYZ(p) {
+  return Array.isArray(p) ? { x: p[0], y: p[1], z: p[2] || 0 } : { x: p.x, y: p.y, z: p.z || 0 };
+}
+
 /** Đưa landmark về đơn vị thống nhất: [x·aspect, y, z·aspect] (mục 3.1). */
 function toUnits(landmarks, aspect = getAspect(), useZ = true) {
   const out = new Array(landmarks.length);
   for (let i = 0; i < landmarks.length; i++) {
-    const p = landmarks[i];
-    out[i] = [p.x * aspect, p.y, useZ ? (p.z || 0) * aspect : 0];
+    const p = lmXYZ(landmarks[i]);
+    out[i] = [p.x * aspect, p.y, useZ ? p.z * aspect : 0];
   }
   return out;
 }
@@ -216,7 +221,10 @@ function extractCanonical(landmarks, hand, dims, useDepth = true, aspect = getAs
 function extractRelational(landmarks, aspect = getAspect()) {
   if (!landmarks || landmarks.length < 21) return null;
 
-  const p = landmarks.map((l) => [l.x * aspect, l.y]);
+  const p = landmarks.map((l) => {
+    const q = lmXYZ(l);
+    return [q.x * aspect, q.y];
+  });
   const palm = Math.hypot(p[9][0] - p[0][0], p[9][1] - p[0][1]);
   if (palm < 1e-6) return null;
   const dist = (a, b) => Math.hypot(p[a][0] - p[b][0], p[a][1] - p[b][1]);
