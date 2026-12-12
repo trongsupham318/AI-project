@@ -73,8 +73,9 @@ const SIGNAL_GAP_MS = 90;        // chống dội tín hiệu trong cùng một 
    với 5 nhãn: 'index' | 'middle' | 'ring' | 'pinky' | 'neutral'.
 
    Có 2 đường suy luận:
-     (A) k-NN trên vector đặc trưng 42 chiều — học trực tiếp từ mẫu người dùng
-         thu thập ở bảng TRAINER. Đây là đường chính khi có ≥ k mẫu.
+     (A) k-NN trên vector đặc trưng — học trực tiếp từ mẫu người dùng thu thập ở
+         bảng TRAINER. Đây là đường chính khi MỖI nhãn đã có ≥ MIN_PER_LABEL mẫu
+         (k hiệu dụng = min(K_NEIGHBORS, số mẫu ít nhất của một nhãn)).
      (B) Hình học dự phòng — so tỷ lệ khoảng cách (đầu ngón cái ↔ đầu ngón i)
          chia cho kích thước lòng bàn tay. Tỷ lệ nhỏ ⇒ hai đầu ngón đang chạm.
 
@@ -83,9 +84,11 @@ const SIGNAL_GAP_MS = 90;        // chống dội tín hiệu trong cùng một 
    kích hoạt lệnh khi bàn tay đang mở.
    ========================================================================== */
 
-const K_NEIGHBORS = 5;      // số láng giềng k
+const K_NEIGHBORS = 5;      // số láng giềng k tối đa
+const MIN_PER_LABEL = 3;    // số mẫu tối thiểu cho MỖI nhãn để bật k-NN
 const EPSILON = 1e-6;       // epsilon chống chia cho 0 trong trọng số 1/(d+ε)
 const LABELS = ['index', 'middle', 'ring', 'pinky', 'neutral'];
+const LABEL_NAMES = { index: 'Trỏ', middle: 'Giữa', ring: 'Áp út', pinky: 'Út', neutral: 'Chờ' };
 const STORAGE_KEY = 'morseHand.knnSamples.v2';   // v2: nhãn theo ngón tay
 const GATE_KEY = 'morseHand.pinchGate.v1';
 const SOUND_KEY = 'morseHand.sound.v1';
@@ -192,9 +195,30 @@ function sampleCounts(samples) {
   return counts;
 }
 
-/** Chế độ hiện tại: 'knn' khi đã có ≥ k mẫu, ngược lại 'heuristic'. */
+/** Đã đủ MIN_PER_LABEL mẫu cho CẢ 5 nhãn chưa. */
+function labelsReady(counts = sampleCounts(loadSamples())) {
+  return LABELS.every((l) => (counts[l] || 0) >= MIN_PER_LABEL);
+}
+
+/** k hiệu dụng = min(K_NEIGHBORS, số mẫu ít nhất của một nhãn). */
+function effectiveK(samples = loadSamples()) {
+  const counts = sampleCounts(samples);
+  const minCount = Math.min(...LABELS.map((l) => counts[l] || 0));
+  return Math.min(K_NEIGHBORS, minCount);
+}
+
+/** Danh sách nhãn còn thiếu mẫu, dạng "Chờ×2, Út×1". */
+function missingLabels(samples = loadSamples()) {
+  const counts = sampleCounts(samples);
+  return LABELS
+    .filter((l) => (counts[l] || 0) < MIN_PER_LABEL)
+    .map((l) => `${LABEL_NAMES[l]}×${MIN_PER_LABEL - (counts[l] || 0)}`)
+    .join(', ');
+}
+
+/** Chế độ hiện tại: 'knn' khi MỖI nhãn có ≥ MIN_PER_LABEL mẫu, ngược lại 'heuristic'. */
 function currentMode(samples = loadSamples()) {
-  return samples.length >= K_NEIGHBORS ? 'knn' : 'heuristic';
+  return labelsReady(sampleCounts(samples)) ? 'knn' : 'heuristic';
 }
 
 /**
@@ -223,9 +247,15 @@ function addSample(label) {
   renderTrainer();
 
   const mode = currentMode(samples);
-  trainerStatusEl.textContent = mode === 'knn'
-    ? `Đã lưu mẫu "${label}". Tổng ${samples.length} mẫu → k-NN (k=${K_NEIGHBORS}) đang hoạt động.`
-    : `Đã lưu mẫu "${label}". Tổng ${samples.length} mẫu → cần ≥ ${K_NEIGHBORS} mẫu để bật k-NN.`;
+  if (mode === 'knn') {
+    trainerStatusEl.textContent =
+      `Đã lưu mẫu "${label}". Tổng ${samples.length} mẫu → k-NN (k=${effectiveK(samples)}) đang hoạt động.`;
+  } else {
+    const missing = missingLabels(samples);
+    trainerStatusEl.textContent =
+      `Đã lưu mẫu "${label}". Tổng ${samples.length} mẫu → cần ≥ ${MIN_PER_LABEL} mẫu/nhãn` +
+      (missing ? `; còn thiếu: ${missing}.` : '.');
+  }
 }
 
 /* --- Hình học: khoảng cách "đầu ngón cái ↔ đầu ngón i" ------------------- */
@@ -265,24 +295,28 @@ function gateFor(fingerKey) {
  * Phân loại cử chỉ bằng k-NN có trọng số nghịch đảo khoảng cách.
  *
  *   1. v = extractFeatureVector(landmarks)                 → v ∈ R^42
- *   2. Nếu |dataset| < k → bỏ qua (dùng hình học dự phòng)
+ *   2. Nếu chưa đủ MIN_PER_LABEL mẫu cho mỗi nhãn → bỏ qua (dùng hình học dự phòng)
  *   3. d_i = euclideanDistance(v, sample_i)
- *   4. lấy k = 5 mẫu gần nhất
+ *   4. lấy k = min(K_NEIGHBORS, số mẫu ít nhất của một nhãn) mẫu gần nhất
  *   5. w_i = 1 / (d_i + ε) ;  score[label] = Σ w_i
  *   6. nhãn = argmax score ; confidence = score / Σ score
  */
 function classifyWithKNN(landmarks, samples = loadSamples()) {
   const vector = extractFeatureVector(landmarks);
-  if (!vector || samples.length < K_NEIGHBORS) return null;
+  if (!vector) return null;
+
+  const counts = sampleCounts(samples);
+  if (!labelsReady(counts)) return null;
+  const k = effectiveK(samples);
 
   const scored = samples
     .map((s) => ({ label: s.label, distance: euclideanDistance(vector, s.v) }))
     .filter((s) => Number.isFinite(s.distance))
     .sort((a, b) => a.distance - b.distance);
 
-  if (scored.length < K_NEIGHBORS) return null;
+  if (scored.length < k) return null;
 
-  const neighbors = scored.slice(0, K_NEIGHBORS);
+  const neighbors = scored.slice(0, k);
   const votes = {};
   for (const l of LABELS) votes[l] = 0;
   let total = 0;
@@ -299,7 +333,7 @@ function classifyWithKNN(landmarks, samples = loadSamples()) {
     if (votes[l] > best) { best = votes[l]; label = l; }
   }
 
-  return { label, source: 'knn', confidence: total > 0 ? best / total : 0, neighbors };
+  return { label, source: 'knn', confidence: total > 0 ? best / total : 0, neighbors, nearest: scored[0].distance };
 }
 
 /**
@@ -323,18 +357,18 @@ function detectTouchTarget(landmarks) {
   }
 
   // --- (A) k-NN: chỉ tin khi ngón được đoán thật sự gần ngón cái ----------
-  if (samples.length >= K_NEIGHBORS) {
+  if (labelsReady(sampleCounts(samples))) {
     const knn = classifyWithKNN(landmarks, samples);
     if (knn) {
       if (knn.label !== 'neutral' && knn.confidence >= 0.45 &&
           ratios[knn.label] < gateFor(knn.label) * 1.6) {
-        return { label: knn.label, source: 'knn', confidence: knn.confidence, ratios };
+        return { label: knn.label, source: 'knn', confidence: knn.confidence, ratios, nearest: knn.nearest };
       }
       // k-NN đoán "neutral" ⇒ chỉ nhận chạm khi hình học rất rõ ràng
       if (knn.label === 'neutral' && geoBest && geoScore < 0.55) {
-        return { label: geoBest, source: 'knn', confidence: knn.confidence, ratios };
+        return { label: geoBest, source: 'knn', confidence: knn.confidence, ratios, nearest: knn.nearest };
       }
-      return { label: 'neutral', source: 'knn', confidence: knn.confidence, ratios };
+      return { label: 'neutral', source: 'knn', confidence: knn.confidence, ratios, nearest: knn.nearest };
     }
   }
 
@@ -342,7 +376,8 @@ function detectTouchTarget(landmarks) {
     label: geoBest || 'neutral',
     source: 'heuristic',
     confidence: geoBest ? 1 - Math.min(1, geoScore) : 0,
-    ratios
+    ratios,
+    nearest: null
   };
 }
 
@@ -567,7 +602,7 @@ function renderSuggestions() {
 function renderModeBadges() {
   const samples = loadSamples();
   const mode = currentMode(samples);
-  const label = mode === 'knn' ? `k-NN · k=${K_NEIGHBORS}` : 'Heuristic';
+  const label = mode === 'knn' ? `k-NN · k=${effectiveK(samples)}` : 'Heuristic';
   modeBadge.textContent = label;
   modeBadge.classList.toggle('is-knn', mode === 'knn');
   trainerModeEl.textContent = mode === 'knn' ? 'k-NN' : 'Heuristic';
@@ -941,7 +976,7 @@ document.querySelector('#clearSamples').addEventListener('click', () => {
   saveSamples([]);
   renderTrainer();
   trainerStatusEl.textContent =
-    `Đã xóa toàn bộ mẫu — quay về chế độ Heuristic (cần ≥ ${K_NEIGHBORS} mẫu để bật k-NN).`;
+    `Đã xóa toàn bộ mẫu — quay về chế độ Heuristic (cần ≥ ${MIN_PER_LABEL} mẫu/nhãn để bật k-NN).`;
 });
 
 // --- Độ nhạy chạm ----------------------------------------------------------
@@ -968,9 +1003,11 @@ soundToggle.addEventListener('click', () => {
 function renderTrainer() {
   renderModeBadges();
   const samples = loadSamples();
-  if (!samples.length) {
-    trainerStatusEl.textContent =
-      `Chưa có mẫu nào. Giữ tư thế chạm ngón cái rồi bấm "+ Mẫu" để lưu — cần ≥ ${K_NEIGHBORS} mẫu để bật k-NN.`;
+  if (currentMode(samples) !== 'knn') {
+    const missing = missingLabels(samples);
+    trainerStatusEl.textContent = samples.length
+      ? `Đã có ${samples.length} mẫu nhưng chưa đủ ${MIN_PER_LABEL} mẫu/nhãn — còn thiếu: ${missing || '—'}.`
+      : `Chưa có mẫu nào. Giữ tư thế chạm ngón cái rồi bấm "+ Mẫu" để lưu — cần ≥ ${MIN_PER_LABEL} mẫu cho MỖI nhãn (5 nhãn) để bật k-NN.`;
   }
 }
 
