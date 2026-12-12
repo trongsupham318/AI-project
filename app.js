@@ -56,6 +56,9 @@ const soundToggle = document.querySelector('#soundToggle');
 const featureModeSelect = document.querySelector('#featureMode');
 const useDepthInput = document.querySelector('#useDepth');
 const debugLineEl = document.querySelector('#debugLine');
+const rotateExpectedEl = document.querySelector('#rotateExpected');
+const rotateTestBtn = document.querySelector('#rotateTest');
+const rotateResultEl = document.querySelector('#rotateResult');
 
 /* --- Trạng thái toàn cục -------------------------------------------------- */
 let code = '';               // chuỗi Morse đang nhập dở (ví dụ ".-.")
@@ -769,6 +772,7 @@ let soundOn = localStorage.getItem(SOUND_KEY) !== 'off';
 const savedMode = localStorage.getItem(MODE_KEY);
 let featureMode = FEATURE_MODES.includes(savedMode) ? savedMode : 'rel12';
 let useDepth = localStorage.getItem(DEPTH_KEY) !== 'off';
+let rotateTest = null;   // phiên "Test xoay 5s" đang chạy (null = không chạy)
 
 const touch = {
   active: null,        // ngón đang được xác nhận là chạm ngón cái
@@ -1157,8 +1161,9 @@ function onResults(results) {
       ctx.stroke();
     }
 
-    updateTouch(lm, performance.now());
+    const det = updateTouch(lm, performance.now());
     updateHud();
+    sampleRotateTest(det);
   } else {
     currentLandmarks = null;
     currentHand = null;
@@ -1169,6 +1174,77 @@ function onResults(results) {
 
   ctx.restore();
 }
+
+/* ============================================================================
+   PHẦN 4B · SELF-CHECK (chạy tay 1 lần trong console: __selfCheck())
+   ========================================================================== */
+
+/**
+ * Tự kiểm tra nhanh đặc trưng & A* trên một bàn tay tổng hợp.
+ * In console.table PASS/FAIL và trả về { pass, rows }.
+ */
+function __selfCheck() {
+  const rows = [];
+  const add = (check, pass, detail) => rows.push({ check, status: pass ? 'PASS' : 'FAIL', detail });
+
+  // Bàn tay tổng hợp (21 điểm, z = 0), aspect = 1 để test xoay thuần.
+  const BASE = [
+    [0.50, 0.90], [0.43, 0.83], [0.39, 0.77], [0.36, 0.72], [0.33, 0.67],
+    [0.46, 0.71], [0.46, 0.63], [0.46, 0.57], [0.46, 0.51],
+    [0.50, 0.70], [0.50, 0.62], [0.50, 0.55], [0.50, 0.49],
+    [0.54, 0.71], [0.55, 0.63], [0.56, 0.56], [0.56, 0.50],
+    [0.58, 0.73], [0.60, 0.66], [0.61, 0.60], [0.62, 0.55]
+  ];
+  const toLm = (pts) => pts.map(([x, y]) => ({ x, y, z: 0 }));
+  const rotate = (pts, deg) => {
+    const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+    return pts.map(([x, y]) => [
+      0.5 + (x - 0.5) * c - (y - 0.9) * s,
+      0.9 + (x - 0.5) * s + (y - 0.9) * c
+    ]);
+  };
+
+  // 1) Bất biến xoay 30° trong mặt phẳng
+  for (const mode of FEATURE_MODES) {
+    const a = extractFeatures(toLm(BASE), 'Left', mode, 1, mode === 'canon63');
+    const b = extractFeatures(toLm(rotate(BASE, 30)), 'Left', mode, 1, mode === 'canon63');
+    const d = a && b && a.length === b.length ? euclideanDistance(a, b) : Infinity;
+    add(`xoay 30° · ${mode}`, d < 1e-3, `d=${d.toExponential(2)} · dim=${a ? a.length : 0}`);
+  }
+
+  // 2) A*: ký tự khớp chính xác (distance = 0) luôn hạng 1
+  const exact = [['.---', 'J'], ['--.-', 'Q'], ['--..', 'Z'], ['....-', '4'], ['.....', '5'], ['-....', '6']];
+  for (const [morseCode, ch] of exact) {
+    const r = aStarMorseSearch(morseCode, 3);
+    add(`A* "${morseCode}" → ${ch}`, r[0]?.char === ch, r.map((x) => x.char).join(','));
+  }
+  add("A* '' → []", aStarMorseSearch('', 3).length === 0, 'rỗng');
+
+  const amb = aStarMorseSearch('.-....', 3);
+  const validChars = new Set(Object.values(MORSE));
+  add(
+    'A* ".-...." ≤ 3 & hợp lệ',
+    amb.length > 0 && amb.length <= 3 && amb.every((x) => validChars.has(x.char)),
+    amb.map((x) => x.char).join(',')
+  );
+
+  const punct = aStarMorseSearch('.-.-.-', 3);
+  add('A* ".-.-.-" → .', punct[0]?.char === '.', punct.map((x) => x.char).join(','));
+
+  // 3) Điều kiện mẫu: ≥ MIN_PER_LABEL cho MỖI nhãn
+  const oneLabel = Array.from({ length: 5 }, () => ({ label: 'index' }));
+  add('5 mẫu 1 nhãn → heuristic', currentMode(oneLabel) === 'heuristic', currentMode(oneLabel));
+
+  const allLabels = [];
+  for (const l of LABELS) for (let i = 0; i < MIN_PER_LABEL; i++) allLabels.push({ label: l });
+  add(`${MIN_PER_LABEL} mẫu/nhãn → knn`, currentMode(allLabels) === 'knn', currentMode(allLabels));
+
+  console.table(rows);
+  const failed = rows.filter((r) => r.status === 'FAIL');
+  console.log(failed.length ? `__selfCheck: ${failed.length} FAIL` : '__selfCheck: PASS');
+  return { pass: failed.length === 0, rows };
+}
+window.__selfCheck = __selfCheck;
 
 const handsModel = new Hands({
   locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
@@ -1264,6 +1340,43 @@ soundToggle.addEventListener('click', () => {
   localStorage.setItem(SOUND_KEY, soundOn ? 'on' : 'off');
   renderSound();
 });
+
+/* --- Test xoay 5s: đo % khung hình khớp ngón mong đợi (mục 3.6) ---------- */
+
+/** Bắt đầu đo 5 giây: giữ tư thế chạm + xoay cổ tay. */
+function startRotateTest() {
+  const expected = rotateExpectedEl.value;
+  if (!currentLandmarks) {
+    rotateResultEl.textContent = '⚠️ Chưa thấy tay trong khung — hãy đưa tay vào rồi thử lại.';
+    return;
+  }
+  rotateTest = { expected, until: performance.now() + 5000, frames: 0, hits: 0, confSum: 0 };
+  rotateResultEl.textContent =
+    `Đang đo 5s cho "${LABEL_NAMES[expected]}" — giữ tư thế chạm và xoay cổ tay…`;
+  rotateTestBtn.disabled = true;
+}
+
+/** Gọi mỗi khung hình từ onResults; chỉ quan sát, không đổi máy trạng thái chạm. */
+function sampleRotateTest(det) {
+  if (!rotateTest || !det) return;
+  rotateTest.frames++;
+  if (det.label === rotateTest.expected) {
+    rotateTest.hits++;
+    rotateTest.confSum += det.confidence;
+  }
+  if (performance.now() >= rotateTest.until) {
+    const pct = rotateTest.frames ? (rotateTest.hits / rotateTest.frames) * 100 : 0;
+    const avg = rotateTest.hits ? rotateTest.confSum / rotateTest.hits : 0;
+    rotateResultEl.textContent =
+      `Kết quả ${featureMode}${useDepth ? '+z' : ''}: ${pct.toFixed(0)}% khung khớp ` +
+      `"${LABEL_NAMES[rotateTest.expected]}" (${rotateTest.hits}/${rotateTest.frames}), ` +
+      `confidence TB ${(avg * 100).toFixed(0)}%.`;
+    rotateTest = null;
+    rotateTestBtn.disabled = false;
+  }
+}
+
+rotateTestBtn.addEventListener('click', startRotateTest);
 
 /** Cập nhật khu vực trainer (nhãn chế độ + thông điệp mặc định). */
 function renderTrainer() {
