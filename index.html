@@ -27,6 +27,10 @@
           <div class="camera-stage">
             <video id="inputVideo" playsinline></video>
             <canvas id="outputCanvas"></canvas>
+            <div id="demoOverlay" class="demo-overlay" hidden>
+              <strong>Chế độ thử bằng chuột</strong>
+              <span>Bấm 4 ô hoặc phím 1–4. Shift+3 = giữ Áp út, Shift+4 = giữ Út.</span>
+            </div>
             <div id="gestureBadge" class="gesture-badge">Đang chờ tay</div>
             <div id="actionFlash" class="action-flash" aria-live="polite"></div>
           </div>
@@ -57,9 +61,16 @@
           <div class="hold-track"><span id="holdFill" class="hold-fill"></span></div>
 
           <button id="startButton" class="primary-button">Bật camera</button>
+          <button id="demoButton" class="demo-button" type="button">Thử bằng chuột</button>
         </div>
 
         <aside class="decoder-card">
+          <div class="input-mode-row">
+            <div class="mode-switch" role="group" aria-label="Chế độ nhập">
+              <button class="mode-option is-active" type="button" data-mode="morse" aria-pressed="true">Morse</button>
+              <button class="mode-option" type="button" data-mode="scan" aria-pressed="false">Bàn phím quét</button>
+            </div>
+          </div>
           <div class="decoder-head"><span>BẢN DỊCH</span><button id="clearAll" class="text-button">Xóa tất cả</button></div>
           <div id="decodedText" class="decoded-text" aria-live="polite">—</div>
           <div class="morse-row"><span id="morseInput" class="morse-input">Chưa có ký tự</span><span id="lastSignal" class="signal-hint">Sẵn sàng</span></div>
@@ -69,6 +80,19 @@
             <span class="suggest-label">A* gợi ý</span>
             <div id="suggestions" class="suggestions" role="group" aria-label="Gợi ý ký tự từ A*">
               <span class="suggest-empty">Nhập tín hiệu để gợi ý</span>
+            </div>
+          </div>
+
+          <!-- Bàn phím quét: 4 ô lớn theo cấp đang chọn -->
+          <div id="scanPanel" class="scan-panel" hidden>
+            <div class="scan-breadcrumb" id="scanBreadcrumb">Bước 1/2 · chọn nhóm</div>
+            <div id="scanGrid" class="scan-grid" role="group" aria-label="Bảng quét 4 ô"></div>
+            <div class="scan-foot">
+              <span id="scanHint" class="scan-hint">Chạm ngón để chọn nhóm.</span>
+              <label class="scan-suggest">
+                <input id="scanSuggestToggle" type="checkbox" checked />
+                Gợi ý chữ tiếp theo
+              </label>
             </div>
           </div>
 

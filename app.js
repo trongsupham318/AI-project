@@ -59,6 +59,17 @@ const debugLineEl = document.querySelector('#debugLine');
 const rotateExpectedEl = document.querySelector('#rotateExpected');
 const rotateTestBtn = document.querySelector('#rotateTest');
 const rotateResultEl = document.querySelector('#rotateResult');
+const inputModeButtons = [...document.querySelectorAll('.mode-option')];
+const scanPanelEl = document.querySelector('#scanPanel');
+const scanBreadcrumbEl = document.querySelector('#scanBreadcrumb');
+const scanHintEl = document.querySelector('#scanHint');
+const scanGridEl = document.querySelector('#scanGrid');
+const scanSuggestToggle = document.querySelector('#scanSuggestToggle');
+const morseRowEl = document.querySelector('.morse-row');
+const suggestRowEl = document.querySelector('.suggest-row');
+const fallbackActionsEl = document.querySelector('.actions');
+const demoButton = document.querySelector('#demoButton');
+const demoOverlayEl = document.querySelector('#demoOverlay');
 
 /* --- Trạng thái toàn cục -------------------------------------------------- */
 let code = '';               // chuỗi Morse đang nhập dở (ví dụ ".-.")
@@ -66,6 +77,42 @@ let text = '';               // văn bản đã dịch
 let currentLandmarks = null; // 21 landmark của khung hình mới nhất
 let currentHand = null;      // 'Left' | 'Right' từ multiHandedness của MediaPipe
 let lastDetection = null;    // kết quả nhận diện của khung hình mới nhất
+
+/* --- Chế độ nhập: Morse (mặc định) hoặc bàn phím quét ------------------- */
+const INPUT_MODE_KEY = 'morseHand.inputMode.v1';
+const SCAN_SUGGEST_KEY = 'morseHand.scanSuggest.v1';
+const SCAN_IDLE_MS = 8000;   // quá 8 giây không chạm → tự về cấp 1
+const SCAN_ORDER = ['index', 'middle', 'ring', 'pinky'];
+
+/**
+ * Bố cục bàn phím quét (dữ liệu thuần tuý — đổi bố cục không phải sửa logic).
+ * Cấp 2 dùng đúng thứ tự ngón: Trỏ = ô 1, Giữa = ô 2, Áp út = ô 3, Út = ô 4.
+ * Ô 1 chữ chốt ngay ở lần chạm thứ 2; ô 2 chữ mở cấp 3 (Trỏ = chữ đầu, Giữa = chữ sau).
+ */
+const SCAN_LAYOUTS = {
+  alphabet: {
+    index:  [['A', 'B'], ['C', 'D'], ['E'], ['F', 'G']],
+    middle: [['H', 'I'], ['J', 'K'], ['L', 'M'], ['N']],
+    ring:   [['O'], ['P', 'Q'], ['R', 'S'], ['T', 'U']],
+    pinky:  [['V'], ['W'], ['X', 'Y'], ['Z']]
+  },
+  // Bố cục dự phòng: dồn chữ phổ biến vào Trỏ/Giữa, 6 ô 1 chữ cho 6 chữ hay dùng.
+  // Thay bằng ?scanLayout=freq mà không cần sửa logic.
+  freq: {
+    index:  [['E'], ['T'], ['A'], ['O']],
+    middle: [['I'], ['N'], ['S', 'H'], ['R', 'D']],
+    ring:   [['L', 'U'], ['C', 'M'], ['F', 'W'], ['G', 'Y']],
+    pinky:  [['P', 'B'], ['V', 'K'], ['J', 'X'], ['Q', 'Z']]
+  }
+};
+const scanLayoutName = new URLSearchParams(location.search).get('scanLayout') === 'freq'
+  ? 'freq'
+  : 'alphabet';
+const SCAN_LAYOUT = SCAN_LAYOUTS[scanLayoutName];
+
+let inputMode = localStorage.getItem(INPUT_MODE_KEY) === 'scan' ? 'scan' : 'morse';
+const scan = { level: 1, group: null, leaf: null, lastAt: 0, note: '' };
+let demoMode = false;
 
 const CANVAS_W = 640;            // độ phân giải xử lý mong muốn
 const CANVAS_H = 480;
@@ -682,6 +729,18 @@ function charCost(c, prev = prevChar()) {
   return -Math.log10(letterProbability(c, prev));
 }
 
+/** Chữ cái có xác suất cao nhất sau `prev` (dùng bigram đã dựng ở trên). */
+function predictNext(prev = prevChar()) {
+  let best = '';
+  let bestP = -1;
+  for (let i = 0; i < 26; i++) {
+    const c = String.fromCharCode(65 + i);
+    const p = letterProbability(c, prev);
+    if (p > bestP) { bestP = p; best = c; }
+  }
+  return best;
+}
+
 /** λ dùng cho xếp hạng: nhánh bigram có hằng riêng để dễ chỉnh. */
 function rankLambda(prev) {
   const isLetter = prev >= 'A' && prev <= 'Z';
@@ -824,6 +883,7 @@ function render() {
   textEl.textContent = text || '—';
   renderSuggestions();
   renderModeBadges();
+  renderScan();
 }
 
 /** Hiển thị Top 3 gợi ý từ A* dưới dòng morseInput. */
@@ -1016,6 +1076,338 @@ function clearAll() {
   render();
 }
 
+/* ============================================================================
+   PHẦN 3B · BÀN PHÍM QUÉT (chạy song song Morse)
+   ----------------------------------------------------------------------------
+   Cùng 4 ngón, cùng máy trạng thái chạm, nhưng lệnh được định tuyến qua
+   handleFingerEvent(finger, kind). Chế độ quét có 3 cấp:
+     1. chọn nhóm (Trỏ/Giữa/Áp út/Út = 4 nhóm)
+     2. chọn ô trong nhóm (Trỏ=ô 1 … Út=ô 4)
+     3. nếu ô có 2 chữ: Trỏ = chữ đầu, Giữa = chữ sau
+   Giữ Áp út = dấu cách; giữ Út = lùi 1 cấp (ở cấp 1 thì xoá 1 ký tự).
+   ========================================================================== */
+
+/** Định tuyến sự kiện ngón: Morse giữ y hành vi cũ, chế độ quét có bảng riêng. */
+function handleFingerEvent(finger, kind) {
+  return inputMode === 'scan' ? scanHandle(finger, kind) : morseHandle(finger, kind);
+}
+
+function morseHandle(finger, kind) {
+  if (kind === 'touch') {
+    if (finger === 'index') addSignal('.');
+    else if (finger === 'middle') addSignal('-');
+    return;
+  }
+  if (finger === 'ring') {
+    if (kind === 'hold') addSpace();
+    else commitLetter();
+    return;
+  }
+  if (finger === 'pinky') {
+    if (kind === 'hold') clearAll();
+    else deleteLast();
+  }
+}
+
+function scanHandle(finger, kind) {
+  if (kind === 'hold') {
+    const result = scanNextState(scan, finger, 'hold');
+    if (result.action === 'none') return;
+    scan.lastAt = performance.now();
+    applyScanResult(result);
+    return;
+  }
+  scanSelect(finger);
+}
+
+/**
+ * Hàm thuần tuý: tính trạng thái kế tiếp của bàn phím quét.
+ * Không đụng DOM/văn bản để __selfCheck có thể kiểm tra trực tiếp.
+ * @returns {{level:number, group:string|null, leaf:number|null, action:string, char?:string}}
+ */
+function scanNextState(state, finger, kind = 'touch') {
+  const base = { level: state.level, group: state.group, leaf: state.leaf };
+  if (kind === 'hold') {
+    if (finger === 'pinky') {
+      if (state.level > 1) {
+        const level = state.level - 1;
+        return { ...base, level, group: level === 1 ? null : state.group, leaf: null, action: 'back' };
+      }
+      return { level: 1, group: null, leaf: null, action: 'delete' };
+    }
+    if (finger === 'ring') {
+      return { level: 1, group: null, leaf: null, action: 'space' };
+    }
+    return { ...base, action: 'none' };
+  }
+
+  if (state.level === 1) {
+    if (!SCAN_LAYOUT[finger]) return { ...base, action: 'none' };
+    return { level: 2, group: finger, leaf: null, action: 'group' };
+  }
+
+  if (state.level === 2) {
+    const index = SCAN_ORDER.indexOf(finger);
+    const leaf = SCAN_LAYOUT[state.group]?.[index];
+    if (!leaf || !leaf.length) return { ...base, action: 'none' };
+    if (leaf.length === 1) {
+      return { level: 1, group: null, leaf: null, action: 'char', char: leaf[0] };
+    }
+    return { level: 3, group: state.group, leaf: index, action: 'leaf' };
+  }
+
+  if (state.level === 3) {
+    if (finger !== 'index' && finger !== 'middle') return { ...base, action: 'none' };
+    const leaf = SCAN_LAYOUT[state.group]?.[state.leaf];
+    const char = leaf && leaf[finger === 'index' ? 0 : 1];
+    if (!char) return { ...base, action: 'none' };
+    return { level: 1, group: null, leaf: null, action: 'char', char };
+  }
+
+  return { ...base, action: 'none' };
+}
+
+function resetScan() {
+  scan.level = 1;
+  scan.group = null;
+  scan.leaf = null;
+  scan.lastAt = performance.now();
+  scan.note = '';
+}
+
+/** Áp kết quả scanNextState vào trạng thái + giao diện/văn bản. */
+function applyScanResult(result) {
+  scan.level = result.level;
+  scan.group = result.group;
+  scan.leaf = result.leaf;
+
+  if (result.action === 'char') {
+    pushLetter(result.char);
+    scan.level = 1;
+    scan.group = null;
+    scan.leaf = null;
+    scan.note = `Đã chọn "${result.char}" — chọn nhóm tiếp theo.`;
+    hint.textContent = `Quét → ${result.char}`;
+    flashAction(`↵ ${result.char}`, 'ring');
+    beep(880, 0.06, 0.08);
+    render();
+    return;
+  }
+
+  if (result.action === 'space') {
+    text += ' ';
+    scan.note = 'Đã thêm dấu cách — về cấp 1.';
+    hint.textContent = 'Quét: dấu cách';
+    flashAction('␣ dấu cách', 'ring');
+    beep(1080, 0.05, 0.08);
+    render();
+    return;
+  }
+
+  if (result.action === 'delete') {
+    deleteLast();
+    scan.note = 'Đã xoá 1 ký tự.';
+    return;
+  }
+
+  if (result.action === 'back') {
+    scan.note = 'Đã quay lại 1 cấp.';
+    flashAction('↩ quay lại', 'ring');
+    beep(430, 0.05, 0.08);
+    renderScan();
+    return;
+  }
+
+  if (result.action === 'group') {
+    scan.note = `Nhóm ${LABEL_NAMES[result.group]} — chọn ô.`;
+    flashAction(`▸ ${LABEL_NAMES[result.group]}`, 'ring');
+    beep(760, 0.05, 0.08);
+    renderScan();
+    return;
+  }
+
+  if (result.action === 'leaf') {
+    scan.note = `Ô ${result.leaf + 1} — chọn chữ.`;
+    flashAction('▸ chọn chữ', 'ring');
+    beep(780, 0.05, 0.08);
+    renderScan();
+    return;
+  }
+
+  renderScan();
+}
+
+/** Một lần CHẠM chọn (cấp 1 → nhóm, cấp 2 → ô, cấp 3 → chữ). */
+function scanSelect(finger) {
+  const result = scanNextState(scan, finger, 'touch');
+  if (result.action === 'none') return;
+
+  scan.note = '';
+  const cell = scanGridEl?.querySelector(`.scan-cell[data-finger="${finger}"]:not(:disabled)`);
+  flashCell(cell);
+  scan.lastAt = performance.now();
+  applyScanResult(result);
+}
+
+/** Nháy sáng ô vừa chọn ngay trước khi bảng đổi cấp (DOM cũ bị dựng lại). */
+function flashCell(el) {
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const box = document.createElement('span');
+  box.className = 'scan-flash-box';
+  box.style.left = `${rect.left}px`;
+  box.style.top = `${rect.top}px`;
+  box.style.width = `${rect.width}px`;
+  box.style.height = `${rect.height}px`;
+  document.body.appendChild(box);
+  setTimeout(() => box.remove(), 480);
+}
+
+/** Vẽ bảng quét 4 ô lớn theo cấp hiện tại; gợi ý chữ tiếp theo bằng bigram. */
+function renderScan() {
+  if (inputMode !== 'scan' || !scanGridEl) return;
+
+  const suggestOn = scanSuggestToggle ? scanSuggestToggle.checked : true;
+  const suggested = suggestOn ? predictNext(prevChar()) : '';
+  const cells = [];
+
+  if (scan.level === 1) {
+    for (const finger of SCAN_ORDER) {
+      const chars = SCAN_LAYOUT[finger].flat();
+      cells.push({ finger, name: LABEL_NAMES[finger], content: chars.join(' '), chars });
+    }
+    scanBreadcrumbEl.textContent = 'Bước 1/2 · chọn nhóm';
+    scanHintEl.textContent = 'Chạm ngón để chọn nhóm.';
+  } else if (scan.level === 2) {
+    const leaves = SCAN_LAYOUT[scan.group] || [];
+    for (let i = 0; i < 4; i++) {
+      const chars = leaves[i] || [];
+      cells.push({ finger: SCAN_ORDER[i], name: `Ô ${i + 1}`, content: chars.join(' '), chars });
+    }
+    const hasPair = leaves.some((leaf) => leaf && leaf.length > 1);
+    scanBreadcrumbEl.textContent =
+      `${LABEL_NAMES[scan.group]} › Bước 2/${hasPair ? 3 : 2} · chọn ô`;
+    scanHintEl.textContent = 'Chạm ngón tương ứng với ô (Trỏ = ô 1 … Út = ô 4).';
+  } else {
+    const leaf = SCAN_LAYOUT[scan.group]?.[scan.leaf] || [];
+    for (let i = 0; i < 4; i++) {
+      const char = leaf[i];
+      cells.push({
+        finger: SCAN_ORDER[i],
+        name: i < 2 ? LABEL_NAMES[SCAN_ORDER[i]] : '—',
+        content: char || '—',
+        chars: char ? [char] : [],
+        disabled: !char
+      });
+    }
+    scanBreadcrumbEl.textContent = `${LABEL_NAMES[scan.group]} › ô ${scan.leaf + 1} › chọn chữ`;
+    scanHintEl.textContent = 'Trỏ = chữ đầu, Giữa = chữ sau.';
+  }
+
+  if (scanHintEl) scanHintEl.textContent = scan.note || scanHintEl.textContent;
+
+  scanGridEl.innerHTML = '';
+  for (const cell of cells) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `scan-cell is-${cell.finger}`;
+    btn.dataset.finger = cell.finger;
+    btn.disabled = Boolean(cell.disabled);
+    if (cell.chars.includes(suggested)) btn.classList.add('is-suggested');
+    btn.innerHTML =
+      `<span class="scan-cell-name">${cell.name}</span>` +
+      `<span class="scan-cell-content">${cell.content}</span>`;
+    btn.addEventListener('click', () => pressFinger(cell.finger));
+    scanGridEl.appendChild(btn);
+  }
+}
+
+/** Bấm chuột/phím số mô phỏng một lần chạm ngón (áp út/út tính ở lúc nhả). */
+function pressFinger(finger) {
+  if (finger === 'ring' || finger === 'pinky') handleFingerEvent(finger, 'tap');
+  else handleFingerEvent(finger, 'touch');
+}
+
+/** Cập nhật nhãn bảng lệnh 4 ngón theo chế độ nhập. */
+function updateFingerHud() {
+  const scanMode = inputMode === 'scan';
+  const morseActions = {
+    index: 'dấu chấm',
+    middle: 'dấu gạch',
+    ring: 'chạm: chốt từ<br>giữ: dấu cách',
+    pinky: 'chạm: xoá<br>giữ: clear'
+  };
+  const scanActions = {
+    index: 'chạm: chọn nhóm / ô / chữ',
+    middle: 'chạm: chọn nhóm / ô / chữ',
+    ring: 'chạm: chọn<br>giữ: dấu cách',
+    pinky: 'chạm: chọn<br>giữ: quay lại / xoá'
+  };
+  for (const item of fingerItems) {
+    const key = item.dataset.finger;
+    const glyphEl = item.querySelector('.finger-glyph');
+    const actionEl = item.querySelector('.finger-action');
+    if (glyphEl) {
+      glyphEl.textContent = scanMode ? String(SCAN_ORDER.indexOf(key) + 1) : FINGER_BY_KEY[key].glyph;
+    }
+    if (actionEl) actionEl.innerHTML = (scanMode ? scanActions : morseActions)[key] || '';
+  }
+}
+
+/** Áp chế độ nhập vào giao diện: công tắc, bảng quét, các cụm chỉ dành cho Morse. */
+function renderInputMode() {
+  const scanMode = inputMode === 'scan';
+  document.body.classList.toggle('mode-scan', scanMode);
+  for (const btn of inputModeButtons) {
+    const active = btn.dataset.mode === inputMode;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  if (scanPanelEl) scanPanelEl.hidden = !scanMode;
+  if (morseRowEl) morseRowEl.hidden = scanMode;
+  if (suggestRowEl) suggestRowEl.hidden = scanMode;
+  if (fallbackActionsEl) fallbackActionsEl.hidden = scanMode;
+  updateFingerHud();
+  if (scanMode) renderScan();
+}
+
+/** Đổi chế độ: huỷ chạm, xoá bộ đệm Morse, reset bàn phím quét — giữ nguyên văn bản. */
+function setInputMode(mode) {
+  const next = mode === 'scan' ? 'scan' : 'morse';
+  if (next === inputMode) return;
+  inputMode = next;
+  localStorage.setItem(INPUT_MODE_KEY, inputMode);
+  cancelTouch();
+  code = '';
+  resetScan();
+  hint.textContent = 'Sẵn sàng';
+  scan.note = 'Chạm ngón để chọn nhóm.';
+  renderInputMode();
+  render();
+}
+
+/** Quá SCAN_IDLE_MS không chọn gì ⇒ tự về cấp 1 (kể cả khi đã rút tay khỏi khung). */
+function checkScanIdle() {
+  if (inputMode !== 'scan' || scan.level === 1) return;
+  if (performance.now() - scan.lastAt < SCAN_IDLE_MS) return;
+  resetScan();
+  scan.note = 'Đã tự về cấp 1 (để lâu không chọn).';
+  flashAction('↩ về cấp 1', 'ring');
+  renderScan();
+}
+setInterval(checkScanIdle, 500);
+
+/* --- Chế độ demo ?demo=1 / nút "Thử bằng chuột" --------------------------- */
+
+function enableDemo() {
+  demoMode = true;
+  document.body.classList.add('is-demo');
+  if (demoOverlayEl) demoOverlayEl.hidden = false;
+  statusEl.textContent = 'Chế độ thử bằng chuột';
+  badge.textContent = 'Không cần camera — dùng phím 1–4';
+}
+
 /* --- Máy trạng thái chạm -------------------------------------------------- */
 
 function beginTouch(finger, now) {
@@ -1026,13 +1418,19 @@ function beginTouch(finger, now) {
   if (finger === 'index' || finger === 'middle') {
     if (now - touch.lastSignalAt < SIGNAL_GAP_MS) return;
     touch.lastSignalAt = now;
-    addSignal(finger === 'index' ? '.' : '-');
+    handleFingerEvent(finger, 'touch');
     return;
   }
 
   // ring / pinky: chờ nhả (tap) hoặc giữ đủ lâu (hold) mới biết là lệnh nào
-  if (finger === 'ring') flashAction('↵ giữ để thêm dấu cách…', 'ring');
-  else flashAction('⌫ giữ để clear…', 'pinky');
+  if (inputMode === 'scan') {
+    if (finger === 'ring') flashAction('↵ giữ để thêm dấu cách…', 'ring');
+    else flashAction('↩ giữ để quay lại / xoá…', 'pinky');
+  } else if (finger === 'ring') {
+    flashAction('↵ giữ để thêm dấu cách…', 'ring');
+  } else {
+    flashAction('⌫ giữ để clear…', 'pinky');
+  }
 }
 
 function endTouch(now) {
@@ -1041,8 +1439,7 @@ function endTouch(now) {
 
   // Nhả trước khi đủ ngưỡng giữ ⇒ đây là một lần CHẠM
   if ((finger === 'ring' || finger === 'pinky') && !touch.holdFired) {
-    if (finger === 'ring') commitLetter();
-    else deleteLast();
+    handleFingerEvent(finger, 'tap');
   }
 
   touch.active = null;
@@ -1081,22 +1478,29 @@ function updateTouch(landmarks, now) {
     if (stable !== 'neutral') beginTouch(stable, now);
   }
 
-  // --- Giữ đủ lâu → lệnh "giữ" (áp út: dấu cách, út: clear) ---------------
+  // --- Giữ đủ lâu → lệnh "giữ" (Morse: áp út=dấu cách, út=clear; quét: út=lùi cấp)
   const holdMs = holdThreshold(touch.active);
   if (holdMs > 0 && !touch.holdFired && now - touch.startedAt >= holdMs) {
     touch.holdFired = true;
-    if (touch.active === 'ring') addSpace();
-    else clearAll();
+    handleFingerEvent(touch.active, 'hold');
   }
 
   // --- Nhãn trạng thái trên camera ---------------------------------------
-  const names = {
-    index: 'Trỏ chạm cái · dấu chấm',
-    middle: 'Giữa chạm cái · dấu gạch',
-    ring: touch.holdFired ? 'Áp út giữ · dấu cách' : 'Áp út chạm cái · chốt từ',
-    pinky: touch.holdFired ? 'Út giữ · đã clear' : 'Út chạm cái · xoá',
-    neutral: 'Sẵn sàng · chạm ngón cái'
-  };
+  const names = inputMode === 'scan'
+    ? {
+        index: 'Trỏ · chọn nhóm / ô / chữ',
+        middle: 'Giữa · chọn nhóm / ô / chữ',
+        ring: touch.holdFired ? 'Áp út giữ · dấu cách' : 'Áp út · chọn (chạm)',
+        pinky: touch.holdFired ? 'Út giữ · quay lại / xoá' : 'Út · chọn (chạm)',
+        neutral: 'Sẵn sàng · chạm ngón để chọn'
+      }
+    : {
+        index: 'Trỏ chạm cái · dấu chấm',
+        middle: 'Giữa chạm cái · dấu gạch',
+        ring: touch.holdFired ? 'Áp út giữ · dấu cách' : 'Áp út chạm cái · chốt từ',
+        pinky: touch.holdFired ? 'Út giữ · đã clear' : 'Út chạm cái · xoá',
+        neutral: 'Sẵn sàng · chạm ngón cái'
+      };
   let label = names[det.label] || 'Sẵn sàng';
   label += det.source === 'knn'
     ? ` · k-NN ${(det.confidence * 100).toFixed(0)}%`
@@ -1246,6 +1650,74 @@ function __selfCheck() {
   const allLabels = [];
   for (const l of LABELS) for (let i = 0; i < MIN_PER_LABEL; i++) allLabels.push({ label: l });
   add(`${MIN_PER_LABEL} mẫu/nhãn → knn`, currentMode(allLabels) === 'knn', currentMode(allLabels));
+
+  // 4) Bàn phím quét: các chuỗi chọn theo bố cục 8.2
+  const scanRun = (events) => {
+    let state = { level: 1, group: null, leaf: null };
+    let out = '';
+    for (const [finger, kind] of events) {
+      const step = scanNextState(state, finger, kind || 'touch');
+      state = { level: step.level, group: step.group, leaf: step.leaf };
+      if (step.action === 'char') out += step.char;
+    }
+    return { text: out, state };
+  };
+
+  const scanCases = [
+    [[['index'], ['ring']], 'E'],
+    [[['index'], ['index'], ['index']], 'A'],
+    [[['index'], ['index'], ['middle']], 'B'],
+    [[['pinky'], ['pinky']], 'Z']
+  ];
+  for (const [events, expected] of scanCases) {
+    const got = scanRun(events);
+    const label = events.map(([finger]) => finger).join('+');
+    add(`quét ${label} → ${expected}`, got.text === expected, got.text || '(rỗng)');
+  }
+
+  const atLevel2 = scanRun([['index']]).state;
+  const back = scanNextState(atLevel2, 'pinky', 'hold');
+  add(
+    'quét: giữ Út ở cấp 2 → cấp 1',
+    back.action === 'back' && back.level === 1 && back.group === null,
+    `${back.action} · cấp ${back.level}`
+  );
+
+  const atLevel1 = scanNextState({ level: 1, group: null, leaf: null }, 'pinky', 'hold');
+  add(
+    'quét: giữ Út ở cấp 1 → xoá 1 ký tự',
+    atLevel1.action === 'delete' && atLevel1.level === 1,
+    `${atLevel1.action} · cấp ${atLevel1.level}`
+  );
+
+  // 5) Sự kiện Morse qua bộ định tuyến vẫn cho kết quả như cũ
+  const saved = { inputMode, code, text, soundOn };
+  inputMode = 'morse';
+  code = '';
+  text = '';
+  soundOn = false;
+  handleFingerEvent('index', 'touch');
+  handleFingerEvent('middle', 'touch');
+  const evSignals = code === '.-';
+  handleFingerEvent('ring', 'tap');
+  const evCommit = text === 'A';
+  handleFingerEvent('ring', 'hold');
+  const evSpace = text === 'A ';
+  handleFingerEvent('pinky', 'tap');
+  const evDelete = text === 'A';
+  handleFingerEvent('pinky', 'hold');
+  const evClear = text === '' && code === '';
+  add(
+    'Morse: chấm/gạch/chốt/cách/xoá/clear như cũ',
+    evSignals && evCommit && evSpace && evDelete && evClear,
+    `${evSignals ? '✓' : '✗'}${evCommit ? '✓' : '✗'}${evSpace ? '✓' : '✗'}${evDelete ? '✓' : '✗'}${evClear ? '✓' : '✗'}`
+  );
+  inputMode = saved.inputMode;
+  code = saved.code;
+  text = saved.text;
+  soundOn = saved.soundOn;
+  renderInputMode();
+  render();
 
   console.table(rows);
   const failed = rows.filter((r) => r.status === 'FAIL');
@@ -1426,7 +1898,44 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) cancelTouch();
 });
 
+/* --- Chuyển chế độ Morse ⇄ Bàn phím quét ---------------------------------- */
+for (const btn of inputModeButtons) {
+  btn.addEventListener('click', () => setInputMode(btn.dataset.mode));
+}
+
+/* --- Gợi ý chữ tiếp theo trong bàn phím quét ------------------------------ */
+if (scanSuggestToggle) {
+  scanSuggestToggle.checked = localStorage.getItem(SCAN_SUGGEST_KEY) !== 'off';
+  scanSuggestToggle.addEventListener('change', () => {
+    localStorage.setItem(SCAN_SUGGEST_KEY, scanSuggestToggle.checked ? 'on' : 'off');
+    renderScan();
+  });
+}
+
+/* --- Demo bằng chuột/phím số (?demo=1 hoặc nút "Thử bằng chuột") ---------- */
+if (demoButton) demoButton.addEventListener('click', enableDemo);
+
+const DEMO_KEY_FINGERS = {
+  Digit1: 'index', Digit2: 'middle', Digit3: 'ring', Digit4: 'pinky',
+  Numpad1: 'index', Numpad2: 'middle', Numpad3: 'ring', Numpad4: 'pinky'
+};
+document.addEventListener('keydown', (event) => {
+  if (!demoMode || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.target?.closest?.('input, select, textarea, dialog')) return;
+  const finger = DEMO_KEY_FINGERS[event.code];
+  if (!finger) return;
+  event.preventDefault();
+  if (event.repeat) return;
+  if (event.shiftKey && (finger === 'ring' || finger === 'pinky')) {
+    handleFingerEvent(finger, 'hold');
+    return;
+  }
+  pressFinger(finger);
+});
+
 // --- Khởi tạo -------------------------------------------------------------
+renderInputMode();
 render();
 renderTrainer();
 renderSound();
+if (new URLSearchParams(location.search).get('demo') === '1') enableDemo();
