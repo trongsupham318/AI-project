@@ -29,7 +29,8 @@ const MORSE = {
   '...': 'S', '-': 'T', '..-': 'U', '...-': 'V', '.--': 'W', '-..-': 'X',
   '-.--': 'Y', '--..': 'Z', '-----': '0', '.----': '1', '..---': '2',
   '...--': '3', '....-': '4', '.....': '5', '-....': '6', '--...': '7',
-  '---..': '8', '----.': '9'
+  '---..': '8', '----.': '9',
+  '.-.-.-': '.', '--..--': ',', '..--..': '?', '-.-.--': '!'
 };
 
 /* --- Tham chiếu DOM ------------------------------------------------------- */
@@ -529,8 +530,10 @@ function detectTouchTarget(landmarks) {
      • Trạng thái = một chuỗi tín hiệu (tiền tố của mã Morse).
      • Trạng thái đầu = "" (gốc cây).
      • Sinh trạng thái kế: nối thêm '.' (nhánh trái) hoặc '-' (nhánh phải).
-     • Độ sâu tối đa = 5 (mã Morse dài nhất trong bảng là 5 tín hiệu).
+     • Độ sâu tối đa = 6 (mã dài nhất trong bảng: 6 tín hiệu — số & dấu câu).
      • Trạng thái đích = một node có trong từ điển MORSE.
+     • Xếp hạng cuối: ký tự khớp chính xác (distance = 0) luôn hạng 1; các kết
+       quả còn lại xếp theo distance + LAMBDA_FREQ · charCost (tần suất/bigram).
 
    Hàm đánh giá:  f(n) = g(n) + h(n)
      • g(n) = độ sâu của node n (chi phí thực đã đi, mỗi cạnh = 1).
@@ -538,7 +541,7 @@ function detectTouchTarget(landmarks) {
               để biến chuỗi tại node thành chuỗi người dùng đang nhập.
    ========================================================================== */
 
-const MAX_DEPTH = 5;
+const MAX_DEPTH = 6;
 
 /**
  * Khoảng cách chỉnh sửa Levenshtein giữa hai chuỗi (quy hoạch động, O(m·n)).
@@ -577,10 +580,107 @@ function commonPrefixLength(a, b) {
   return i;
 }
 
+/* --- Mô hình tần suất chữ (unigram + bigram) ------------------------------
+   Danh sách ~350 từ tiếng Việt không dấu phổ biến (IN HOA, đ→D), dựng bảng
+   unigram + bigram một lần lúc load. Làm mượt Laplace α = 0,5; ký hiệu bắt
+   đầu từ là ' ' (dấu cách).
+   ------------------------------------------------------------------------- */
+
+const WORD_LIST = `
+AN ANH AO BA BAI BAN BAO BAY BE BEN BI BIEN BIET BINH BO BON BONG BUOI
+CA CAI CAO CAT CAU CHA CHAC CHAM CHAN CHAO CHAU CHE CHI CHIA CHIEU CHO CHONG CHU CHUA CHUNG CHUYEN
+CO CON CONG CU CUA CUC CUNG CUOI CUOC
+DA DAI DAN DANG DAO DAT DAU DAY DE DEM DEN DEP DI DICH DIEU DINH DO DOI DONG DU DUNG DUOC DUA DUC
+EM
+GA GAI GAN GAP GAO GIA GIAI GIAN GIAO GIO GIONG GIUA GOI GON GUI
+HA HAI HAM HANH HAT HAY HE HEN HET HIEU HINH HOA HOAT HOC HOI HON HONG HUONG
+KHA KHI KHONG KHOA KIA KIM
+LA LAI LAM LAN LANG LAO LAU LE LEN LIEN LO LOAI LONG LUA LUAN LUON LUONG
+MA MAI MANG MANH MAU MAY ME MEN MEO MI MIA MIENG MINH MO MOI MOM MONG MOT MUA MUI MUNG MUON
+NA NAM NANG NAO NAY NE NEN NGAN NGHI NGHIA NGO NGOAI NGON NGUOI NHAC NHA NHAN NHAT NHE NHIEU NHO NHUNG NHU NOI NONG NU NUOC
+ONG
+PHAI PHAN PHAP PHI PHIM PHO PHONG PHU
+QUA QUAN QUANG QUAY QUEN QUY QUYET
+RA RANG RAU RAY REN RIENG ROI RONG RUOI
+SA SACH SAI SAO SAU SE SEN SI SONG SU SUA SUONG
+TA TAI TAM TAN TANG TAO TAP TAT TAY TE TEM TEN TEP THA THAI THAM THAN THANG THAO THAT THAY THE THEM THI THICH THIEU THO THOI THONG THU THUA THUONG
+TI TIA TIEN TIENG TIM TIN TINH TO TOI TOM TON TONG TRA TRAI TRANG TRE TREN TRONG TRU TRUA TRUC TRUNG TU TUA TUAN TUC TUI TUNG TUOI TUONG
+UONG UOT
+VA VAI VAN VANG VAO VE VEN VET VI VIA VIEC VIEN VIET VINH VO VOI VON VONG VUA VUI VUNG VUON
+XA XANH XE XEM XIN XOAI XONG XUA XUAN XUNG YEU
+CHIN MUOI
+`.trim().split(/\s+/);
+
+const ALPHA_LAPLACE = 0.5;   // làm mượt Laplace
+const VOCAB_SIZE = 26;       // A–Z
+const LAMBDA_FREQ = 0.6;     // trọng số chi phí tần suất trong xếp hạng A*
+const LAMBDA_BIGRAM = 0.6;   // λ riêng cho nhánh bigram (mặc định bằng LAMBDA_FREQ)
+const P_DIGIT = 0.0008;      // xác suất cố định cho chữ số
+const P_PUNCT = 0.002;       // xác suất cố định cho dấu câu
+
+const LANG = {
+  uni: Object.create(null),        // count[c]
+  bi: Object.create(null),         // count[prev + c]
+  prevTotal: Object.create(null),  // count[prev]
+  total: 0
+};
+
+(function buildLanguageModel() {
+  const seen = new Set();
+  for (const raw of WORD_LIST) {
+    const word = raw.toUpperCase();
+    if (!word || seen.has(word) || !/^[A-Z]+$/.test(word)) continue;
+    seen.add(word);
+    let prev = ' ';                  // ký hiệu bắt đầu từ
+    for (const c of word) {
+      LANG.uni[c] = (LANG.uni[c] || 0) + 1;
+      LANG.bi[prev + c] = (LANG.bi[prev + c] || 0) + 1;
+      LANG.prevTotal[prev] = (LANG.prevTotal[prev] || 0) + 1;
+      LANG.total++;
+      prev = c;
+    }
+  }
+})();
+
+/** P(c) có làm mượt; dùng bigram P(c | prev) khi prev là ' ' hoặc chữ cái đã biết. */
+function letterProbability(c, prev) {
+  const isLetter = prev >= 'A' && prev <= 'Z';
+  const useBigram = prev === ' ' || (isLetter && LANG.prevTotal[prev]);
+  if (useBigram) {
+    const num = (LANG.bi[prev + c] || 0) + ALPHA_LAPLACE;
+    const den = (LANG.prevTotal[prev] || 0) + ALPHA_LAPLACE * VOCAB_SIZE;
+    return num / den;
+  }
+  const num = (LANG.uni[c] || 0) + ALPHA_LAPLACE;
+  const den = LANG.total + ALPHA_LAPLACE * VOCAB_SIZE;
+  return num / den;
+}
+
+/** Ký tự cuối của văn bản đã dịch (viết hoa); rỗng / dấu cách / lỗi → ' '. */
+function prevChar() {
+  if (!text) return ' ';
+  const last = Array.from(text).slice(-1)[0];
+  if (!last || last === ' ' || last === '\uFFFD') return ' ';
+  return last.toUpperCase();
+}
+
+/** Chi phí −log10 P(c); chữ số và dấu câu dùng xác suất cố định. */
+function charCost(c, prev = prevChar()) {
+  if (/[0-9]/.test(c)) return -Math.log10(P_DIGIT);
+  if (!/[A-Z]/.test(c)) return -Math.log10(P_PUNCT);
+  return -Math.log10(letterProbability(c, prev));
+}
+
+/** λ dùng cho xếp hạng: nhánh bigram có hằng riêng để dễ chỉnh. */
+function rankLambda(prev) {
+  const isLetter = prev >= 'A' && prev <= 'Z';
+  return (prev === ' ' || isLetter) ? LAMBDA_BIGRAM : LAMBDA_FREQ;
+}
+
 /**
  * A* tìm các ký tự Morse gần nhất với chuỗi tín hiệu người dùng.
- * Cây chỉ có 62 node nên duyệt tới khi hàng đợi ưu tiên cạn, rồi xếp hạng
- * toàn bộ node đích theo h = Levenshtein.
+ * Cây chỉ có 66 node nên duyệt tới khi hàng đợi ưu tiên cạn, rồi xếp hạng
+ * toàn bộ node đích theo distance kết hợp tần suất chữ (mục 3.4).
  */
 function aStarMorseSearch(code, limit = 3) {
   if (!code) return [];
@@ -626,9 +726,18 @@ function aStarMorseSearch(code, limit = 3) {
     }
   }
 
+  const prev = prevChar();
+  const lambda = rankLambda(prev);
+
   return [...found.values()]
+    .map((item) => {
+      const cost = charCost(item.char, prev);
+      // Mã khớp chính xác luôn hạng 1; còn lại: distance + λ·cost.
+      const score = item.distance === 0 ? -1 : item.distance + lambda * cost;
+      return { ...item, cost, score };
+    })
     .sort((a, b) =>
-      a.distance - b.distance ||
+      a.score - b.score ||
       a.f - b.f ||
       commonPrefixLength(b.code, code) - commonPrefixLength(a.code, code) ||
       Math.abs(a.code.length - code.length) - Math.abs(b.code.length - code.length) ||
@@ -730,7 +839,7 @@ function renderSuggestions() {
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'suggest-chip' + (index === 0 ? ' is-best' : '');
-    chip.title = `Mã ${item.code} · khoảng cách ${item.distance} · f = ${item.f}`;
+    chip.title = `Mã ${item.code} · d=${item.distance} · cost=${item.cost.toFixed(2)} · score=${item.score.toFixed(2)} · f=${item.f}`;
     chip.innerHTML =
       `<b>${item.char}</b>` +
       `<span class="chip-code">${item.code}</span>` +
