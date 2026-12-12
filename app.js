@@ -70,6 +70,8 @@ const suggestRowEl = document.querySelector('.suggest-row');
 const fallbackActionsEl = document.querySelector('.actions');
 const demoButton = document.querySelector('#demoButton');
 const demoOverlayEl = document.querySelector('#demoOverlay');
+const morseChartEl = document.querySelector('#morseChart');
+const morseChartDetailsEl = document.querySelector('#morseChartDetails');
 
 /* --- Trạng thái toàn cục -------------------------------------------------- */
 let code = '';               // chuỗi Morse đang nhập dở (ví dụ ".-.")
@@ -741,6 +743,69 @@ function predictNext(prev = prevChar()) {
   return best;
 }
 
+/* --- Bảng mã Morse (sinh trực tiếp từ MORSE, không chép tay) -------------- */
+const MORSE_GROUPS = [
+  { title: 'CHỮ CÁI', chars: [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'] },
+  { title: 'CHỮ SỐ', chars: [...'0123456789'] },
+  { title: 'DẤU CÂU', chars: ['.', ',', '?', '!'] }
+];
+const MORSE_BY_CHAR = Object.fromEntries(
+  Object.entries(MORSE).map(([morse, char]) => [char, morse])
+);
+let lastChartCode = null;
+
+function buildMorseChart() {
+  if (!morseChartEl) return;
+  morseChartEl.innerHTML = '';
+
+  for (const group of MORSE_GROUPS) {
+    const section = document.createElement('section');
+    section.className = 'morse-group';
+    const heading = document.createElement('h3');
+    heading.textContent = group.title;
+    const grid = document.createElement('div');
+    grid.className = 'morse-cells';
+
+    for (const char of group.chars) {
+      const morseCode = MORSE_BY_CHAR[char];
+      if (!morseCode) continue;
+      const cell = document.createElement('div');
+      cell.className = 'morse-cell';
+      cell.dataset.code = morseCode;
+      cell.setAttribute('aria-label', `${char}: ${morseCode}`);
+
+      const charEl = document.createElement('b');
+      charEl.textContent = char;
+      const codeEl = document.createElement('span');
+      codeEl.className = 'morse-code';
+      for (const symbol of morseCode) {
+        const mark = document.createElement('i');
+        mark.className = symbol === '.' ? 'morse-dot' : 'morse-dash';
+        codeEl.appendChild(mark);
+      }
+      cell.append(charEl, codeEl);
+      grid.appendChild(cell);
+    }
+
+    section.append(heading, grid);
+    morseChartEl.appendChild(section);
+  }
+
+  renderMorseChart(true);
+}
+
+/** Tô sáng ô có mã bắt đầu bằng code đang gõ; khớp hoàn toàn thì nền lime. */
+function renderMorseChart(force = false) {
+  if (!morseChartEl) return;
+  if (!force && code === lastChartCode) return;
+  lastChartCode = code;
+  for (const cell of morseChartEl.querySelectorAll('.morse-cell')) {
+    const cellCode = cell.dataset.code;
+    cell.classList.toggle('is-prefix', Boolean(code) && cellCode.startsWith(code));
+    cell.classList.toggle('is-exact', Boolean(code) && cellCode === code);
+  }
+}
+
 /** λ dùng cho xếp hạng: nhánh bigram có hằng riêng để dễ chỉnh. */
 function rankLambda(prev) {
   const isLetter = prev >= 'A' && prev <= 'Z';
@@ -884,6 +949,7 @@ function render() {
   renderSuggestions();
   renderModeBadges();
   renderScan();
+  renderMorseChart();
 }
 
 /** Hiển thị Top 3 gợi ý từ A* dưới dòng morseInput. */
@@ -1368,6 +1434,7 @@ function renderInputMode() {
   if (morseRowEl) morseRowEl.hidden = scanMode;
   if (suggestRowEl) suggestRowEl.hidden = scanMode;
   if (fallbackActionsEl) fallbackActionsEl.hidden = scanMode;
+  if (morseChartDetailsEl) morseChartDetailsEl.open = !scanMode;
   updateFingerHud();
   if (scanMode) renderScan();
 }
@@ -1934,6 +2001,7 @@ document.addEventListener('keydown', (event) => {
 });
 
 // --- Khởi tạo -------------------------------------------------------------
+buildMorseChart();
 renderInputMode();
 render();
 renderTrainer();
