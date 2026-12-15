@@ -198,3 +198,82 @@ button { cursor:pointer; border:0; font:600 13px Manrope, sans-serif; }.primary-
   .guide-button { align-self:flex-end; }
   .guide-dialog-body { padding:14px 16px 16px; }
 }
+
+/* --- Giao diện mới: studio tối, tương phản cao, bảng Morse luôn gọn -------- */
+:root {
+  --ink:#17231f; --muted:#687b73; --paper:#edf3ee; --lime:#c9f26b;
+  --orange:#ff7956; --line:#d6e1d8; --surface:#ffffff; --soft:#f4f8f4;
+}
+body { background:radial-gradient(ellipse at 8% 0%, #dcebdc 0, transparent 38%),var(--paper); }
+.app-shell { max-width:1440px; padding:30px clamp(16px,3vw,44px) 40px; }
+.hero { max-width:none; margin:0 0 20px; }
+h1 { margin:8px 0 8px; font-size:clamp(34px,4vw,58px); }
+.intro { max-width:920px; font-size:14px; line-height:1.55; }
+.eyebrow { color:#527263; }
+.workspace { grid-template-columns:minmax(0,1.08fr) minmax(410px,.92fr); gap:20px; align-items:stretch; }
+.camera-card,.decoder-card { border-color:#d4e0d6; border-radius:22px; background:rgba(255,255,255,.92); box-shadow:0 16px 42px #2143320b; }
+.camera-card { overflow:hidden; }
+.camera-head { height:44px; }
+.camera-stage { aspect-ratio:16/10; }
+.decoder-card { min-height:0; padding:20px 22px; }
+.decoded-text { min-height:62px; padding:14px 0 12px; font-size:34px; }
+.morse-row { padding:10px 0; }
+.finger-item { border-radius:11px; }
+.primary-button { background:#c9f26b; }
+.mode-switch { background:#eff4ef; }
+.mode-option.is-active { background:#20342a; }
+.guide-button { background:#fff; }
+/* Morse integrated in decoder; all character groups fit without an inner scrollbar. */
+.decoder-card > .morse-chart-wrap { order:4; margin:12px 0 0; padding:0; border:0; border-top:1px solid var(--line); border-radius:0; background:transparent; }
+.morse-chart-wrap summary { padding:10px 0 8px; font-size:10px; }
+.morse-chart { display:grid; grid-template-columns:1.8fr .72fr .55fr; gap:8px; }
+.morse-group { min-width:0; }
+.morse-group h3 { margin:0 0 5px; font-size:8px; }
+.morse-cells { grid-template-columns:repeat(6,minmax(0,1fr)); gap:3px; }
+.morse-group:nth-child(2) .morse-cells { grid-template-columns:repeat(5,minmax(0,1fr)); }
+.morse-group:nth-child(3) .morse-cells { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.morse-cell { align-items:center; gap:3px; min-width:0; padding:4px 2px; border-radius:6px; }
+.morse-cell b { font-size:11px; }
+.morse-code { justify-content:center; gap:2px; height:5px; }
+.morse-dot { width:3px; height:3px; }
+.morse-dash { width:7px; height:2px; }
+.decoder-card > .advanced { order:5; }
+.decoder-card > .tip { order:6; padding-top:10px; }
+.decoder-card > .input-mode-row { order:0; }
+.decoder-card > .decoder-head { order:1; }
+.decoder-card > .decoded-text { order:2; }
+.decoder-card > .morse-row { order:3; }
+.decoder-card > .suggest-row { order:3; }
+.decoder-card > .scan-panel { order:3; }
+.decoder-card > .actions { order:3; }
+.decoder-card > .morse-chart-wrap { order:4; }
+.decoder-card > .advanced { margin-top:10px; }
+.camera-card { transition:box-shadow .2s, transform .2s; }
+.camera-card:hover,.decoder-card:hover { box-shadow:0 20px 50px #21433214; }
+button { transition:transform .15s, filter .15s; }
+button:hover { filter:brightness(.97); }
+button:active { transform:scale(.98); }
+@media (max-width:1000px) {
+  .workspace { grid-template-columns:1fr 1fr; gap:12px; }
+  .morse-chart { grid-template-columns:1fr; gap:6px; }
+  .morse-group { display:grid; grid-template-columns:56px 1fr; align-items:center; gap:6px; }
+  .morse-group h3 { margin:0; }
+  .morse-cells,.morse-group:nth-child(2) .morse-cells,.morse-group:nth-child(3) .morse-cells { grid-template-columns:repeat(10,minmax(0,1fr)); }
+}
+@media (max-width:720px) {
+  .app-shell { padding:22px 14px 28px; }
+  .hero { margin-bottom:16px; }
+  .hero-top { flex-direction:row; align-items:center; }
+  .hero-top .eyebrow { font-size:9px; }
+  .hero-top .guide-button { align-self:auto; }
+  .workspace { grid-template-columns:1fr; }
+  .camera-stage { aspect-ratio:4/3; }
+  .decoder-card { padding:17px; }
+  .morse-chart { grid-template-columns:1fr; }
+  .morse-group { grid-template-columns:55px 1fr; }
+  .morse-cells,.morse-group:nth-child(2) .morse-cells,.morse-group:nth-child(3) .morse-cells { grid-template-columns:repeat(10,minmax(0,1fr)); }
+  .morse-cell { padding:4px 1px; }
+  .morse-cell b { font-size:10px; }
+  .morse-chart-wrap { padding:0; }
+  .chart-note { display:inline; }
+}
