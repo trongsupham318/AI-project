@@ -226,11 +226,16 @@ h1 { margin:8px 0 8px; font-size:clamp(34px,4vw,58px); }
 /* Morse integrated in decoder; all character groups fit without an inner scrollbar. */
 .decoder-card > .morse-chart-wrap { order:4; margin:12px 0 0; padding:0; border:0; border-top:1px solid var(--line); border-radius:0; background:transparent; }
 .morse-chart-wrap summary { padding:10px 0 8px; font-size:10px; }
-.morse-chart { display:grid; grid-template-columns:1.8fr .72fr .55fr; gap:8px; }
+.morse-chart { display:grid; grid-template-columns:1.6fr .9fr; gap:8px; }
 .morse-group { min-width:0; }
 .morse-group h3 { margin:0 0 5px; font-size:8px; }
 .morse-cells { grid-template-columns:repeat(6,minmax(0,1fr)); gap:3px; }
 .morse-group:nth-child(2) .morse-cells { grid-template-columns:repeat(5,minmax(0,1fr)); }
+.morse-group:nth-child(2) .morse-cell { padding:10px 3px; font-size:15px; }
+.morse-group:nth-child(2) .morse-cell b { font-size:18px; }
+.morse-group:nth-child(2) .morse-code { gap:4px; height:12px; }
+.morse-group:nth-child(2) .morse-dot { width:6px; height:6px; }
+.morse-group:nth-child(2) .morse-dash { width:12px; height:3px; }
 .morse-group:nth-child(3) .morse-cells { grid-template-columns:repeat(4,minmax(0,1fr)); }
 .morse-cell { align-items:center; gap:3px; min-width:0; padding:4px 2px; border-radius:6px; }
 .morse-cell b { font-size:11px; }
