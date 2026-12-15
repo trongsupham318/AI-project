@@ -1806,7 +1806,8 @@ const handsModel = new Hands({
 });
 handsModel.setOptions({
   maxNumHands: 1,
-  modelComplexity: 1,
+  // Mô hình nhẹ hơn giảm thời gian suy luận mỗi khung hình, giúp theo kịp camera 60 FPS.
+  modelComplexity: 0,
   minDetectionConfidence: 0.7,
   minTrackingConfidence: 0.7
 });
@@ -1827,7 +1828,9 @@ async function startCamera() {
       video: {
         facingMode: 'user',
         width: { ideal: CANVAS_W },
-        height: { ideal: CANVAS_H }
+        height: { ideal: CANVAS_H },
+        // Yêu cầu camera chạy 60 FPS; trình duyệt sẽ chọn mức tốt nhất thiết bị hỗ trợ.
+        frameRate: { ideal: 60, max: 60 }
       },
       audio: false
     });
@@ -1838,7 +1841,8 @@ async function startCamera() {
     const camera = new Camera(video, {
       onFrame: async () => { await handsModel.send({ image: video }); },
       width: CANVAS_W,
-      height: CANVAS_H
+      height: CANVAS_H,
+      fps: 60
     });
     camera.start();
 
