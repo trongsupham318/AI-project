@@ -27,7 +27,7 @@ Toàn bộ quá trình xử lý diễn ra ngay trên trình duyệt (*client-sid
 
 ### ✨ Tính năng chính
 
-- 🎥 **Nhận diện bàn tay theo thời gian thực đến 60 FPS** — Yêu cầu webcam tối đa `60 FPS` ở độ phân giải `640×480`; tốc độ thực tế phụ thuộc camera, trình duyệt và hiệu năng thiết bị. MediaPipe dùng `modelComplexity: 0` để giảm độ trễ suy luận và theo dõi tối đa 1 bàn tay (`maxNumHands: 1`) với độ tin cậy phát hiện/theo dõi `0.7`.
+- 🎥 **Nhận diện bàn tay theo thời gian thực** — Theo dõi tối đa 1 bàn tay (`maxNumHands: 1`) với độ tin cậy phát hiện và theo dõi (*detection/tracking confidence*) ở mức `0.7`.
 - 🖐️ **4 ngón chức năng chạm ngón cái** — Mỗi lần một ngón chạm vào ngón cái là một lệnh: **ngón trỏ → dấu chấm**, **ngón giữa → dấu gạch**, **ngón áp út** (chạm → chốt từ, giữ → dấu cách), **ngón út** (chạm → xoá, giữ → clear). Không còn phải nắm/mở cả bàn tay, cũng không phải chờ cooldown.
 - 🧠 **Phân loại cử chỉ bằng k-NN** — Chọn kiểu nhận diện ngay trên giao diện: `rel12` (12 chiều quan hệ: 4 tỉ lệ ngón cái–đầu ngón, 3 khoảng cách đầu ngón kề, 4 góc gập, độ mở ngón cái — bất biến xoay), `canon42` / `canon63` (chiếu landmark vào hệ trục bàn tay từ `lm0/lm5/lm17`, `canon63` dùng thêm trục z). `classifyWithKNN()` tìm các láng giềng gần nhất theo khoảng cách Euclidean và bỏ phiếu có trọng số `1/(d+ε)` cho 5 nhãn `index` / `middle` / `ring` / `pinky` / `neutral`.
 - 💾 **Mẫu lưu dạng landmark thô** — Mỗi mẫu là `{label, lm, hand, aspect}` trong `localStorage` (`morseHand.knnSamples.v3`), vector được tính lại khi đổi kiểu nhận diện ⇒ **không phải thu lại mẫu** khi so sánh 3 kiểu.
@@ -230,8 +230,7 @@ Hàm `holdThreshold(finger)` trả về ngưỡng giữ của từng ngón (`0` 
 
 ### ⚡ Tối ưu hiệu năng
 
-- Camera được yêu cầu ở độ phân giải **640×480** và tối đa **60 FPS** (`frameRate: { ideal: 60, max: 60 }`, Camera Utils `fps: 60`). 60 FPS là mục tiêu; camera/trình duyệt có thể cung cấp thấp hơn nếu phần cứng không hỗ trợ.
-- MediaPipe Hands đặt `modelComplexity: 0` (mô hình nhẹ) để giảm độ trễ xử lý và giúp bám tốc độ khung hình cao mượt hơn; `minDetectionConfidence` và `minTrackingConfidence` vẫn giữ ở `0.7`.
+- Camera được yêu cầu ở độ phân giải **640×480** (thay vì 1280×720) — đủ chính xác cho 21 landmark nhưng nhẹ CPU/GPU hơn đáng kể.
 - `canvas.width` / `canvas.height` **chỉ được gán khi kích thước video thực sự thay đổi** (`lastCanvasW` / `lastCanvasH`). Gán lại hai thuộc tính này sẽ reset toàn bộ context 2D và gây tốn tài nguyên mỗi khung hình.
 - A\* chỉ chạy khi chuỗi `code` thay đổi (trong `render()`), không chạy theo từng frame camera.
 - Bộ mẫu k-NN được **cache trong bộ nhớ** (`sampleCache`) thay vì `JSON.parse` `localStorage` ở mỗi khung hình (~30 lần/giây).
@@ -244,10 +243,10 @@ Hàm `holdThreshold(finger)` trả về ngưỡng giữ của từng ngón (`0` 
 | **HTML5** | Cấu trúc trang (`index.html`): thẻ `<video>` nhận luồng camera, `<canvas>` vẽ kết quả, bố cục *semantic* với `<main>`, `<section>`, `<aside>` |
 | **CSS3** | Giao diện (`style.css`): CSS Custom Properties (*variables*), CSS Grid, Flexbox, `clamp()` cho *fluid typography*, Media Query `@media (max-width: 720px)` cho responsive, hiệu ứng lật gương `transform: scaleX(-1)` |
 | **Vanilla JavaScript (ES6+)** | Toàn bộ logic (`app.js`): không framework, không bundler — dùng `async/await`, arrow function, optional chaining (`?.`), template literals |
-| **[MediaPipe Hands](https://developers.google.com/mediapipe/solutions/vision/hand_landmarker)** (`@mediapipe/hands`) | Mô hình *machine learning* phát hiện và trích xuất 21 landmarks 3D của bàn tay từ từng khung hình; cấu hình `modelComplexity: 0` (mô hình nhẹ), `minDetectionConfidence: 0.7`, `minTrackingConfidence: 0.7`; file mô hình (`.wasm`, `.tflite`) được tải qua `locateFile` từ CDN jsDelivr |
-| **[Camera Utils](https://www.npmjs.com/package/@mediapipe/camera_utils)** (`@mediapipe/camera_utils`) | Tiện ích `Camera` bơm khung hình từ `<video>` vào MediaPipe qua callback `onFrame`, mục tiêu 60 FPS ở độ phân giải 640×480 |
+| **[MediaPipe Hands](https://developers.google.com/mediapipe/solutions/vision/hand_landmarker)** (`@mediapipe/hands`) | Mô hình *machine learning* phát hiện và trích xuất 21 landmarks 3D của bàn tay từ từng khung hình; cấu hình `modelComplexity: 1`, `minDetectionConfidence: 0.7`, `minTrackingConfidence: 0.7`; file mô hình (`.wasm`, `.tflite`) được tải qua `locateFile` từ CDN jsDelivr |
+| **[Camera Utils](https://www.npmjs.com/package/@mediapipe/camera_utils)** (`@mediapipe/camera_utils`) | Tiện ích `Camera` bơm từng khung hình từ `<video>` vào MediaPipe qua callback `onFrame` ở độ phân giải 640×480 |
 | **[Drawing Utils](https://www.npmjs.com/package/@mediapipe/drawing_utils)** (`@mediapipe/drawing_utils`) | Cung cấp `drawConnectors()` + `HAND_CONNECTIONS` và `drawLandmarks()` để vẽ khung xương (màu `#c9f26b`) và các điểm khớp (màu `#ff7446`) lên Canvas |
-| **MediaDevices `getUserMedia`** (WebRTC / Media Capture API) | Yêu cầu quyền và mở luồng webcam trực tiếp từ trình duyệt: `facingMode: 'user'`, độ phân giải lý tưởng **640×480**, tốc độ khung hình lý tưởng/tối đa **60 FPS** (thiết bị có thể thương lượng mức thấp hơn), không thu âm (`audio: false`); có xử lý lỗi (*try/catch*) khi người dùng từ chối quyền |
+| **MediaDevices `getUserMedia`** (WebRTC / Media Capture API) | Yêu cầu quyền và mở luồng webcam trực tiếp từ trình duyệt: `facingMode: 'user'`, độ phân giải lý tưởng **640×480**, không thu âm (`audio: false`); có xử lý lỗi (*try/catch*) khi người dùng từ chối quyền |
 | **HTML5 Canvas 2D API** | Bề mặt vẽ (*rendering surface*): đồng bộ kích thước theo `videoWidth`/`videoHeight`, vẽ khung hình gốc (`drawImage`) rồi chồng lớp khung xương lên trên theo từng frame |
 | **Google Fonts** | Bộ đôi font chữ **Manrope** (nội dung) và **DM Mono** (hiển thị mã Morse/monospace) qua `@import` trong CSS |
 | **Web Storage API (`localStorage`)** | Lưu bền bộ dữ liệu mẫu luyện (khoá `morseHand.knnSamples.v3`), ngưỡng độ nhạy chạm (`morseHand.pinchGate.v1`), tuỳ chọn âm thanh (`morseHand.sound.v1`), chế độ nhập (`morseHand.inputMode.v1`) và công tắc gợi ý bigram (`morseHand.scanSuggest.v1`) |
