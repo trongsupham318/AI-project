@@ -342,7 +342,7 @@ morse-hand/
 Các tính năng dưới đây **chưa có** trong phiên bản hiện tại và được đề xuất cho các bản nâng cấp tiếp theo:
 
 - [ ] ⏲️ **Tự động chốt chữ theo thời gian chờ (*auto-commit*)** — Tự động gọi `commitLetter()` sau một khoảng im lặng (ví dụ 1.5 giây không có tín hiệu mới), và tự thêm dấu cách sau khoảng chờ dài hơn, giúp nhập liệu rảnh tay hoàn toàn.
-- [ ] 🔊 **Âm thanh bíp Morse qua Web Audio API** — Phát tiếng *beep* ngắn cho dấu chấm và dài cho dấu gạch bằng `AudioContext` + `OscillatorNode`, kèm nút bật/tắt âm lượng.
+- [x] 🔊 **Âm thanh bíp Morse qua Web Audio API** — Phát tiếng *beep* ngắn cho dấu chấm và dài cho dấu gạch bằng `AudioContext` + `OscillatorNode`, kèm nút bật/tắt âm lượng.
 - [x] 📖 **Bảng tra cứu ký tự Morse (*cheat sheet*)** — Bảng A–Z, 0–9 và dấu câu ngay trên giao diện, sáng ô theo tiền tố đang gõ để tra cứu nhanh mà không cần rời trang.
 - [ ] 🧪 **Đánh giá mô hình k-NN** — hiển thị ma trận nhầm lẫn (*confusion matrix*) và độ chính xác trên tập kiểm thử tách riêng, phục vụ phần thực nghiệm của báo cáo.
 - [x] 🤟 **4 ngón chức năng chạm ngón cái** — Trỏ = chấm, giữa = gạch, áp út = chốt từ (chạm) / dấu cách (giữ), út = xoá (chạm) / clear (giữ). Thao tác hoàn toàn bằng tay, không cần nhấn nút.
