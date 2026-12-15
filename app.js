@@ -753,9 +753,7 @@ function predictNext(prev = prevChar()) {
 
 /* --- Bảng mã Morse (sinh trực tiếp từ MORSE, không chép tay) -------------- */
 const MORSE_GROUPS = [
-  { title: 'CHỮ CÁI', chars: [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'] },
-  { title: 'CHỮ SỐ', chars: [...'0123456789'] },
-  { title: 'DẤU CÂU', chars: ['.', ',', '?', '!'] }
+  { title: 'CHỮ CÁI', chars: [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'] }
 ];
 const MORSE_BY_CHAR = Object.fromEntries(
   Object.entries(MORSE).map(([morse, char]) => [char, morse])
@@ -1600,6 +1598,102 @@ function updateTouch(landmarks, now) {
 let lastCanvasW = 0;
 let lastCanvasH = 0;
 
+function drawSkeletonPrettier(ctx, lm, w, h, touchActive, activeKey) {
+  // Tính xem có 2 ngón nào đang chạm nhau không (giữa các đầu ngón)
+  const tips = [4, 8, 12, 16, 20];
+  let anyTouch = false;
+  for (let i = 0; i < tips.length; i++) {
+    for (let j = i + 1; j < tips.length; j++) {
+      const a = lm[tips[i]], b = lm[tips[j]];
+      if (!a || !b) continue;
+      const dx = a.x - b.x, dy = a.y - b.y;
+      if (Math.hypot(dx, dy) < 0.11) { anyTouch = true; }
+    }
+  }
+  const conn = [
+    [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+    [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]
+  ];
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const [a,b] of conn) {
+    const p1 = lm[a], p2 = lm[b];
+    if (!p1 || !p2) continue;
+    const x1 = p1.x * w, y1 = p1.y * h, x2 = p2.x * w, y2 = p2.y * h;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = 'rgba(201,242,107,0.55)';
+    ctx.lineWidth = 5;
+    ctx.shadowColor = '#c9f26b';
+    ctx.shadowBlur = 10;
+    ctx.stroke();
+  }
+  // điểm khớp
+  for (let i = 0; i < lm.length; i++) {
+    const p = lm[i];
+    if (!p) continue;
+    const cx = p.x * w, cy = p.y * h;
+    const isTip = tips.includes(i);
+    const isActive = touchActive && (isTip ? (FINGER_BY_KEY[touchActive] && FINGER_BY_KEY[touchActive].tip === i) : false);
+    const glow = (anyTouch && isTip) || isActive;
+    if (glow) {
+      const r = isActive ? 22 : 18;
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.35, '#c9f26b');
+      grad.addColorStop(0.7, '#ff7446');
+      grad.addColorStop(1, 'rgba(255,116,70,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowColor = '#c9f26b';
+      ctx.shadowBlur = 25;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    } else {
+      const r = isTip ? 9 : 5;
+      ctx.fillStyle = isTip ? '#ff7446' : '#c9f26b';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 1.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  // Đường nối ngón cái với ngón đang chạm (nếu có)
+  if (touchActive && FINGER_BY_KEY[touchActive]) {
+    const thumb = lm[4];
+    const tip = lm[FINGER_BY_KEY[touchActive].tip];
+    if (thumb && tip) {
+      const x1 = thumb.x * w, y1 = thumb.y * h, x2 = tip.x * w, y2 = tip.y * h;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4;
+      ctx.shadowColor = '#ff7446';
+      ctx.shadowBlur = 15;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.beginPath();
+      ctx.arc(x1, y1, 10, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(201,242,107,0.7)';
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
 /**
  * Callback mỗi khung hình từ MediaPipe.
  * Tối ưu: chỉ cập nhật canvas.width/height khi kích thước video THAY ĐỔI,
@@ -1627,26 +1721,7 @@ function onResults(results) {
     currentLandmarks = lm;
     currentHand = results.multiHandedness?.[0]?.label || null;
 
-    drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#c9f26b', lineWidth: 4 });
-    drawLandmarks(ctx, lm, { color: '#ff7446', lineWidth: 2, radius: 3 });
-
-    // Làm nổi bật ngón cái + ngón đang chạm
-    const thumb = lm[4];
-    if (touch.active) {
-      const fingerTip = lm[FINGER_BY_KEY[touch.active].tip];
-      ctx.beginPath();
-      ctx.moveTo(thumb.x * canvas.width, thumb.y * canvas.height);
-      ctx.lineTo(fingerTip.x * canvas.width, fingerTip.y * canvas.height);
-      ctx.strokeStyle = '#c9f26b';
-      ctx.lineWidth = 5;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(fingerTip.x * canvas.width, fingerTip.y * canvas.height, 10, 0, Math.PI * 2);
-      ctx.strokeStyle = '#ff7446';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-    }
+    drawSkeletonPrettier(ctx, lm, canvas.width, canvas.height, touch.active, touch.active ? touch.active : null);
 
     const det = updateTouch(lm, performance.now());
     updateHud();
